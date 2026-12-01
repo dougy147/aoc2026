@@ -1,0 +1,279 @@
+#    +-------------------------------------------+
+#    | * Advent Of Code 2026 *                   |
+#    | * Day 01 *                                |
+#    +-------------------------------------------+
+#    | * compiler version: k7 (master#4cc31a6) * |
+#    +-------------------------------------------+
+
+import "linux"
+import "ctypes"
+import "memory"
+import "io"
+
+# ------------
+# Boiler stuff
+
+%define inc dup ! 1 + := %end
+%define dec dup ! 1 - := %end
+%define as_char (8)>     %end
+%define sizeof(int)  8   %end
+%define putln   put   "\n" print %end
+%define println print "\n" print %end
+
+func file_path_to_memory_pointer ( file_path char ptr )
+    var fd         int in
+    var file_stat stat in
+    alloc buffer  256 end
+
+    @fd file_path open_file :=
+    fd buffer get_fstat
+
+    if fd 0 < then "could not open file: " print file_path str_len file_path println 1 exit end
+
+    256 buffer @file_stat memcopy
+
+    file_stat.st_size # file size
+    LINUX_mmap file_path file_stat.st_size PROT_READ MAP_PRIVATE fd 0 sys6 # ptr addr
+end
+
+func chomp_line ( s.len int , s.addr ptr )
+    var line.len int in @line.len 0 :=
+    while 
+        s.addr line.len + as_char '\n' != 
+        s.addr line.len + as_char   0  != and 
+    do
+        @line.len inc
+    done
+    line.len s.addr
+end
+
+func is_integer ( n.len int , n.addr char ptr )
+    while n.len 0 > do
+        @n.len dec
+        if 
+            '0' n.addr n.len + as_char <=
+            n.addr n.len + as_char '9' <= and not
+        then
+            false
+            return
+        end
+    done
+    true
+end
+
+func is_digit ( c char )
+    if '0' c <= c '9' <= and then true else false end
+end
+
+func special_trim ( word.len int , word.addr char ptr )
+    # NOTE: good trim that also returns trimmed size
+    var trimmed int in @trimmed 0 :=
+
+    var i int in @i 0 :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @word.addr inc
+        @i inc
+        @trimmed inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @i dec
+        @trimmed inc
+    done
+
+    trimmed word.len word.addr
+end
+
+func special_chomp_word ( s.len int , s.addr char ptr )
+    # NOTE: chomp common separators in AoC inputs
+    var chomped int in @chomped 0 :=
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char ','  != and
+        s.addr word.len + as_char ':'  != and
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+        @chomped inc
+    done
+    chomped word.len s.addr
+end
+
+func array_allocate ( nb_elems int , elem_size int )
+    LINUX_mmap 0 elem_size nb_elems * PROT_READ PROT_WRITE | MAP_PRIVATE MAP_ANONYMOUS | 0 1 - 0 sys6
+    if dup 0 < then "error allocating array" print 1 exit end
+end
+
+# Stuff is anything fed from the input, distilled later!
+%define MAX_STUFF_SIZE 2048 %end
+var Stuff[] ptr in @Stuff[] MAX_STUFF_SIZE sizeof(int) array_allocate :=
+var Stuff[].count int in @Stuff[].count 0 :=
+# ------------
+
+func parse_input ( input.len int , input.addr char ptr )
+
+    var line.addr char ptr in
+    var line.len int in
+    var word.addr char ptr in
+    var word.len int in
+
+    while input.len 0 > do
+        input.len input.addr chomp_line @line.addr =: @line.len =:
+        
+        if line.len 0 = then break end
+        
+        @input.addr input.addr line.len + 1 + :=
+        @input.len  input.len  line.len - :=
+
+        while line.len 0 > do
+            
+            var chomped int in @chomped 0 :=
+
+            %define get_next_word
+                @chomped 0 :=
+
+                line.len line.addr special_trim       @line.addr =: @line.len =: @chomped =:
+                line.len line.addr special_chomp_word @word.addr =: @word.len =:
+
+                @line.addr line.addr word.len + 1 + chomped + :=
+                @line.len  line.len  word.len - chomped - :=
+            %end
+
+            get_next_word
+
+            if word.len word.addr is_integer then
+                sizeof(int) Stuff[].count * Stuff[] + word.len word.addr str_to_int >m
+                @Stuff[].count inc
+            end
+        done
+    done
+end
+
+struct Id
+    field value int end
+    field count int end
+end
+%define sizeof(Id) 16 %end
+
+var Ids[] ptr in @Ids[] MAX_STUFF_SIZE sizeof(Id) array_allocate :=
+var Ids[].count int in @Ids[].count 0 :=
+
+func sort_ids
+    var id0 Id in
+    var id1 Id in
+
+    var i int in 
+    var j int in
+
+    @i 0 :=
+    while i Ids[].count 1 - < do
+        sizeof(Id) i sizeof(Id) * Ids[] + @id0 memcopy
+        @j i 1 + :=
+        while j Ids[].count < do
+            sizeof(Id) j sizeof(Id) * Ids[] + @id1 memcopy
+            if id1.count id0.count >= then
+                # swap'em
+                sizeof(Id) @id0 j sizeof(Id) * Ids[] + memcopy
+                sizeof(Id) @id1 i sizeof(Id) * Ids[] + memcopy
+                sizeof(Id) i sizeof(Id) * Ids[] + @id0 memcopy
+            end
+            @j inc
+        done
+        @i inc
+    done
+end
+
+func count_ids
+    var i int in 
+    var j int in 
+    var found bool in
+
+    var id0 Id in
+    var id1 Id in
+
+    var max_count int in @max_count 0 :=
+   
+    @i 0 :=
+    while i Stuff[].count < do
+        sizeof(int) i sizeof(int) * Stuff[] + @id0.value memcopy
+
+        @found false :=
+        @j 0 :=
+        while j Ids[].count < do
+            sizeof(Id) j sizeof(Id) * Ids[] + @id1 memcopy
+            if id0.value id1.value = then
+                @found true :=
+                @id1.count inc
+                if id1.count max_count > then
+                    @max_count id1.count :=
+                end
+                sizeof(Id) @id1 j sizeof(Id) * Ids[] + memcopy
+                break
+            end
+            @j inc 
+        done
+        if found not then
+            @id0.count 1 :=
+            sizeof(Id) @id0 Ids[].count sizeof(Id) * Ids[] + memcopy
+            @Ids[].count inc
+        end
+        @i inc 
+    done
+end
+
+func part1
+    var id0  Id in
+    var res int in
+    var i   int in
+
+    @res 1 :=
+    @i   0 :=
+    while i 3 < do
+        sizeof(Id) i sizeof(Id) * Ids[] + @id0 memcopy
+        @res res id0.value * := 
+        @i inc 
+    done
+
+    res
+end
+
+func part2
+    var id0  Id in
+    var res int in
+    var i   int in
+
+    @res 1 :=
+    @i   Ids[].count :=
+    while i Ids[].count 3 - > do
+        @i dec 
+        sizeof(Id) i sizeof(Id) * Ids[] + @id0 memcopy
+        @res res id0.value * := 
+    done
+
+    res
+end
+
+var input.addr char ptr in
+var input.len  int in
+     "../inputs/01.txt" 
+     #"../inputs/sample-01.txt" 
+     swap drop file_path_to_memory_pointer 
+     @input.addr =: @input.len =:
+
+var part1_res int in
+var part2_res int in
+
+input.len input.addr parse_input
+
+count_ids
+sort_ids
+@part1_res part1 :=
+@part2_res part2 :=
+
+"Part 1: " print part1_res putln
+"Part 2: " print part2_res putln
