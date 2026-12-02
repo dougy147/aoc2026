@@ -1,0 +1,274 @@
+#    +-------------------------------------------+
+#    | * Advent Of Code 2026 *                   |
+#    | * Day 02 *                                |
+#    +-------------------------------------------+
+#    | * compiler version: k7 (master#4cc31a6) * |
+#    +-------------------------------------------+
+
+import "linux"
+import "ctypes"
+import "memory"
+import "io"
+
+# ----------------------------------------------------
+# Boiler stuff
+
+%define inc dup ! 1 + := %end
+%define dec dup ! 1 - := %end
+%define as_char (8)>     %end
+%define sizeof(char) 1   %end
+%define sizeof(int)  8   %end
+%define println print "\n" print %end
+%define putln   put   "\n" print %end
+
+func file_path_to_memory_pointer ( file_path char ptr )
+    var fd         int in
+    var file_stat stat in
+    alloc buffer  256 end
+
+    @fd file_path open_file :=
+    fd buffer get_fstat
+
+    if fd 0 < then "could not open file: " print file_path str_len file_path println 1 exit end
+
+    256 buffer @file_stat memcopy
+
+    file_stat.st_size # file size
+    LINUX_mmap file_path file_stat.st_size PROT_READ PROT_WRITE | MAP_PRIVATE fd 0 sys6 # ptr addr
+end
+
+func chomp_line ( s.len int , s.addr ptr )
+    var line.len int in @line.len 0 :=
+    while 
+        s.addr line.len + as_char '\n' != 
+        s.addr line.len + as_char   0  != and 
+    do
+        @line.len inc
+    done
+    line.len s.addr
+end
+
+func trim_with_count ( word.len int , word.addr char ptr )
+    # NOTE: good trim that also returns trimmed size
+    var trimmed int in @trimmed 0 :=
+
+    var i int in @i 0 :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @word.addr inc
+        @i inc
+        @trimmed inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @i dec
+        @trimmed inc
+    done
+
+    trimmed word.len word.addr
+end
+
+func special_chomp_word ( s.len int , s.addr char ptr )
+    # NOTE: chomp common separators in AoC inputs
+    var chomped int in @chomped 0 :=
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char ','  != and
+        s.addr word.len + as_char ':'  != and
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+        @chomped inc
+    done
+    chomped word.len s.addr
+end
+
+var robot_program.len       int in
+var robot_program.addr char ptr in
+
+func parse_input ( input.len int , input.addr char ptr )
+
+    var line.addr char ptr in
+    var line.len int in
+    var word.addr char ptr in
+    var word.len int in
+
+    # process each line...
+    while input.len 0 > do
+        input.len input.addr chomp_line @line.addr =: @line.len =:
+        
+        if line.len 0 = then break end
+        
+        @input.addr input.addr line.len + 1 + :=
+        @input.len  input.len  line.len - :=
+
+        # process each word...
+        while line.len 0 > do
+            
+            var chomped int in @chomped 0 :=
+
+            %define get_next_word
+                @chomped 0 :=
+
+                line.len line.addr trim_with_count    @line.addr =: @line.len =: @chomped =:
+                line.len line.addr special_chomp_word @word.addr =: @word.len =:
+
+                @line.addr line.addr word.len + 1 + chomped + :=
+                @line.len  line.len  word.len - chomped - :=
+            %end
+
+            get_next_word
+            word.len word.addr
+                @robot_program.addr =:
+                @robot_program.len  =:
+
+        done
+    done
+end
+
+var railroad.len       int in
+var railroad.addr char ptr in
+    "roygbv"
+    @railroad.addr =: @railroad.len =:
+
+var input.addr char ptr in
+var input.len  int in
+     "../inputs/02.txt"
+     #"../inputs/sample-02.txt"
+     swap drop file_path_to_memory_pointer 
+     @input.addr =: @input.len =:
+input.len input.addr parse_input
+
+var part1_res int in
+var part2_res int in
+
+# ----------------------------------------------------
+
+func part1
+    var robot_program_ptr  ptr in @robot_program_ptr 0 :=
+    var railroad_ptr       ptr in @railroad_ptr      0 :=
+
+    var distance int in @distance 0 :=
+    
+    while robot_program_ptr robot_program.len < do
+
+        var char_to_find char in 
+            @char_to_find robot_program.addr robot_program_ptr + as_char :=
+
+        var i int in @i 0 :=
+        while robot_program_ptr robot_program.len < do
+            if 
+                railroad.addr railroad_ptr + as_char char_to_find = 
+                i 0 != and
+            then
+                break
+            end
+            @railroad_ptr railroad_ptr 1 + railroad.len mod :=
+            @i inc
+        done
+
+        @distance distance i + :=
+        @robot_program_ptr inc
+    done
+
+    distance
+end
+
+func find_max_distance_instruction ( railroad.len int , railroad.addr char ptr , railroad_ptr ptr , robot_program.len int , robot_program.addr char ptr , robot_program_ptr ptr )
+
+    var max_distance int in @max_distance 0 :=
+    var max_distance_instruction char in 
+    var distance int in 
+
+    var colors.len int in 
+    var colors.addr char ptr in 
+        "roygbv"
+            @colors.addr =:
+            @colors.len  =:
+
+    while colors.len 0 > do
+        @colors.len dec
+
+        var color_is_available_in_remaining_instructions bool in @color_is_available_in_remaining_instructions false :=
+
+        # check if color is in remaining instructions..
+        var i int in 
+        @i 0 :=
+        while robot_program_ptr i + robot_program.len < do
+            if robot_program.addr robot_program_ptr + i + as_char colors.addr colors.len + as_char = then
+                @color_is_available_in_remaining_instructions true :=
+                break
+            end
+            @i inc
+        done
+
+        if color_is_available_in_remaining_instructions then
+            # .. then compute distance
+            @distance 0 :=
+            while true do
+                if 
+                    railroad.addr railroad_ptr distance + railroad.len mod + as_char colors.addr colors.len + as_char = 
+                    distance 0 > and
+                then
+                    break
+                end
+                @distance inc
+            done
+            if distance max_distance > then
+                @max_distance distance :=
+                @max_distance_instruction colors.addr colors.len + as_char :=
+            end
+        end
+    done
+    
+    # rearrange current prog instructions
+    max_distance_instruction robot_program.len robot_program.addr robot_program_ptr best_instruction_as_first_program_instruction
+    max_distance
+end
+
+func best_instruction_as_first_program_instruction ( best_instruction char , robot_program.len int , robot_program.addr char ptr , robot_program_ptr int )
+    if robot_program.addr robot_program_ptr + as_char best_instruction = then
+        return
+    end
+
+    var i int in @i 0 :=
+    while robot_program.addr robot_program_ptr + i + as_char best_instruction != do
+        @i inc
+    done
+
+    var swap char in
+    @swap robot_program.addr robot_program_ptr + as_char :=
+    robot_program.addr robot_program_ptr +     best_instruction >(8)
+    robot_program.addr robot_program_ptr + i + swap             >(8)
+end
+
+func part2
+    var robot_program_ptr  ptr in @robot_program_ptr 0 :=
+    var railroad_ptr       ptr in @railroad_ptr      0 :=
+
+    var distance int in @distance 0 :=
+    
+    while robot_program_ptr robot_program.len < do
+
+        var max_distance int in
+        railroad.len railroad.addr railroad_ptr robot_program.len robot_program.addr robot_program_ptr 
+            find_max_distance_instruction 
+                @max_distance =:
+                
+        @distance distance max_distance + :=
+        @railroad_ptr railroad_ptr max_distance + railroad.len mod :=
+        @robot_program_ptr inc
+    done
+
+    distance
+end
+
+@part1_res part1 :=
+@part2_res part2 :=
+
+"Part 1: " print part1_res put "\n" print
+"Part 2: " print part2_res put "\n" print
