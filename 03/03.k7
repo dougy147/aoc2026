@@ -1,0 +1,375 @@
+#    +-------------------------------------------+
+#    | * Advent Of Code 2026 *                   |
+#    | * Day 03 *                                |
+#    +-------------------------------------------+
+#    | * compiler version: k7 (master#4cc31a6) * |
+#    +-------------------------------------------+
+
+import "linux"
+import "ctypes"
+import "memory"
+import "io"
+
+# ----------------------------------------------------
+# Boiler stuff
+
+%define inc dup ! 1 + := %end
+%define dec dup ! 1 - := %end
+%define as_char (8)>     %end
+%define sizeof(char) 1   %end
+%define sizeof(int)  8   %end
+%define println print "\n" print %end
+%define putln   put   "\n" print %end
+
+func file_path_to_memory_pointer ( file_path char ptr )
+    var fd         int in
+    var file_stat stat in
+    alloc buffer  256 end
+
+    @fd file_path open_file :=
+    fd buffer get_fstat
+
+    if fd 0 < then "could not open file: " print file_path str_len file_path println 1 exit end
+
+    256 buffer @file_stat memcopy
+
+    file_stat.st_size # file size
+    #LINUX_mmap file_path file_stat.st_size PROT_READ MAP_PRIVATE fd 0 sys6 # ptr addr
+    LINUX_mmap file_path file_stat.st_size PROT_READ PROT_WRITE | MAP_PRIVATE fd 0 sys6 # allow writing to input, can be useful
+end
+
+func chomp_line ( s.len int , s.addr ptr )
+    var line.len int in @line.len 0 :=
+    while 
+        s.addr line.len + as_char '\n' != 
+        s.addr line.len + as_char   0  != and 
+    do
+        @line.len inc
+    done
+    line.len s.addr
+end
+
+func chomp_word ( s.len int , s.addr char ptr )
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+    done
+    word.len s.addr
+end
+
+func trim ( word.len int , word.addr char ptr )
+
+    var i int in @i 0 :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @word.addr inc
+        @i inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @i dec
+    done
+
+    word.len word.addr
+end
+
+func is_integer ( n.len int , n.addr char ptr )
+    while n.len 0 > do
+        @n.len dec
+        if 
+            '0' n.addr n.len + as_char <=
+            n.addr n.len + as_char '9' <= and not
+        then
+            false
+            return
+        end
+    done
+    true
+end
+
+func is_digit ( c char )
+    if '0' c <= c '9' <= and then true else false end
+end
+
+func trim_with_count ( word.len int , word.addr char ptr )
+    # NOTE: good trim that also returns trimmed size
+    var trimmed int in @trimmed 0 :=
+
+    var i int in @i 0 :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @word.addr inc
+        @i inc
+        @trimmed inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @i dec
+        @trimmed inc
+    done
+
+    trimmed word.len word.addr
+end
+
+func special_chomp_word ( s.len int , s.addr char ptr )
+    # NOTE: chomp common separators in AoC inputs
+    var chomped int in @chomped 0 :=
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char ','  != and
+        s.addr word.len + as_char ':'  != and
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+        @chomped inc
+    done
+    chomped word.len s.addr
+end
+
+func array_allocate ( nb_elems int , elem_size int )
+    LINUX_mmap 0 elem_size nb_elems * PROT_READ PROT_WRITE | MAP_PRIVATE MAP_ANONYMOUS | 0 1 - 0 sys6
+    if dup 0 < then "error allocating array" print 1 exit end
+end
+
+func array_deallocate ( array ptr , nb_elems int , elem_size int )
+    LINUX_munmap array nb_elems elem_size * sys2
+    if 0 < then "error deallocating array" print 1 exit end
+end
+
+func array_clone ( array ptr , nb_elems int , elem_size int )
+    var array.clone ptr in 
+        @array.clone nb_elems array_allocate :=
+
+    nb_elems elem_size * array array.clone memcopy
+    array.clone
+end
+
+func print_array ( array ptr , nb_elems int , elem_size int )
+    var i int in @i 0 :=
+    while i nb_elems < do
+        i elem_size * array + m> put " " print
+        @i inc
+    done
+    "\n-------------" println
+end
+
+enum
+    TREE
+    GROUND
+end
+
+struct Cell
+    field content int end
+    field row int end
+    field col int end
+end
+%define sizeof(Cell) 24 %end
+
+%define MAX_GRID_SIZE 141 141 * %end
+var Cells[] ptr in @Cells[] MAX_GRID_SIZE sizeof(Cell) array_allocate :=
+var Cells[].count int in @Cells[].count 0 :=
+
+var MAX_ROWS int in
+var MAX_COLS int in
+
+func parse_input ( input.len int , input.addr char ptr )
+
+    var line.addr char ptr in
+    var line.len int in
+    var word.addr char ptr in
+    var word.len int in
+
+    var trees_count int in
+    @trees_count 0 :=
+
+    var row int in
+    var col int in
+    @row 0 :=
+
+    # process each line...
+    while input.len 0 > do
+        input.len input.addr chomp_line @line.addr =: @line.len =:
+        
+        if line.len 0 = then break end
+        
+        @input.addr input.addr line.len + 1 + :=
+        @input.len  input.len  line.len - :=
+
+        # process each word...
+        while line.len 0 > do
+            
+            var chomped int in @chomped 0 :=
+
+            %define get_next_word
+                @chomped 0 := # trim_count
+
+                #line.len line.addr trim    @line.addr =: @line.len =: # trim without count
+                line.len line.addr trim_with_count    @line.addr =: @line.len =: @chomped =:
+                line.len line.addr special_chomp_word @word.addr =: @word.len =:
+
+                @line.addr line.addr word.len + 1 + chomped + :=
+                @line.len  line.len  word.len - chomped - :=
+            %end
+
+            %define print_word "<" print word.len word.addr print ">\n" print %end
+
+            get_next_word
+
+            @col 0 :=
+
+            while word.len 0 > do
+                var cell Cell in
+                @cell.row row :=
+                @cell.col col :=
+                if word.addr as_char '#' = then
+                    @cell.content TREE :=
+                    @trees_count inc
+                elif word.addr as_char '.' = then
+                    @cell.content GROUND :=
+                else
+                    "ohoh" print 1 exit
+                end
+                sizeof(Cell) @cell sizeof(Cell) Cells[].count * Cells[] + memcopy
+                @Cells[].count inc
+
+                @col inc
+                @word.addr inc
+                @word.len dec
+            done
+
+            @row inc
+
+        done
+    done
+    @MAX_ROWS row :=
+    @MAX_COLS col :=
+    #"Found " print trees_count put " trees." println
+    #"Rows: " print row putln
+    #"Cols: " print col putln
+end
+
+var input.addr char ptr in
+var input.len  int in
+     "../inputs/03.txt"
+     #"../inputs/sample-03.txt"
+     swap drop file_path_to_memory_pointer 
+     @input.addr =: @input.len =:
+input.len input.addr parse_input
+
+var part1_res int in
+var part2_res int in
+
+# ----------------------------------------------------
+
+func part1
+    var squares int in @squares 0 :=
+
+    var i int in @i 0 :=
+    var c Cell in
+    while i Cells[].count < do
+        sizeof(Cell) i sizeof(Cell) * Cells[] + @c memcopy
+
+        if c.content TREE = then
+            var x int in @x 1 := # decalage
+            while c.col x + MAX_COLS < c.row x + MAX_ROWS < and do
+
+                var corner0 Cell in sizeof(Cell) i x                + sizeof(Cell) * Cells[] + @corner0 memcopy # top right
+                var corner1 Cell in sizeof(Cell) i x MAX_COLS *     + sizeof(Cell) * Cells[] + @corner1 memcopy # bottom left
+                var corner2 Cell in sizeof(Cell) i x MAX_COLS * x + + sizeof(Cell) * Cells[] + @corner2 memcopy # bottom right
+                
+                if
+                    corner0.content TREE =
+                    corner1.content TREE = and
+                    corner2.content TREE = and
+                then
+                    @squares inc
+                end
+
+                @x inc
+            done
+        end
+        @i inc
+    done
+    squares
+end
+
+func part2
+    # count rotated squares and add part1
+    var rotated_squares int in @rotated_squares 0 :=
+
+    var i int in @i 0 :=
+    var c Cell in
+    while i Cells[].count < do
+        sizeof(Cell) i sizeof(Cell) * Cells[] + @c memcopy
+
+        if c.content TREE = then
+
+#                    ....#..
+#                    .o.....
+#                    #......
+#                    .....o.
+#                    ..o...#
+#                    .......
+#                    ..#....
+
+            var y int in @y 1 := # vertical decalage
+
+            while c.row y + MAX_ROWS < do
+                
+                var x int in @x 1 := # horizontal decalage 
+
+                while   
+                        x MAX_COLS <
+                do
+
+                    if 
+                        c.row x y + + MAX_ROWS <
+                        c.col x + MAX_COLS < and
+                        c.col y - 0 >= and
+                    then
+
+                        # x , y                                  col row
+                        # right  relative coordinates from top = +x , +y
+                        # left   relative coordinates from top = -y , +x
+                        # bottom relative coordinates from top = +x -y , +y +x
+
+                        var corner0 Cell in sizeof(Cell) i y      MAX_COLS * + x +     sizeof(Cell) * Cells[] + @corner0 memcopy
+                        var corner1 Cell in sizeof(Cell) i x      MAX_COLS * + y -     sizeof(Cell) * Cells[] + @corner1 memcopy
+                        var corner2 Cell in sizeof(Cell) i x y +  MAX_COLS * + x y - + sizeof(Cell) * Cells[] + @corner2 memcopy
+                        
+                        if
+                            corner0.content TREE =
+                            corner1.content TREE = and
+                            corner2.content TREE = and
+                        then
+                            @rotated_squares inc
+                        end
+
+                    end
+                    @x inc
+                done
+           
+                @y inc
+            done
+
+        end
+        @i inc
+    done
+    rotated_squares part1 +
+end
+
+@part1_res part1 :=
+@part2_res part2 :=
+
+"Part 1: " print part1_res put "\n" print
+"Part 2: " print part2_res put "\n" print
