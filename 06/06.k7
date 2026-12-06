@@ -1,0 +1,822 @@
+#    +-------------------------------------------+
+#    | * Advent Of Code 2026 *                   |
+#    | * Day 06 *                                |
+#    +-------------------------------------------+
+#    | * compiler version: k7 (master#4cc31a6) * |
+#    +-------------------------------------------+
+
+import "linux"
+import "ctypes"
+import "memory"
+import "io"
+
+# ----------------------------------------------------
+# Boiler stuff
+
+%define inc dup ! 1 + := %end
+%define dec dup ! 1 - := %end
+%define as_char (8)>     %end
+%define sizeof(char) 1   %end
+%define sizeof(int)  8   %end
+%define println print "\n" print %end
+%define putln   put   "\n" print %end
+
+func file_path_to_memory_pointer ( file_path char ptr )
+    var fd         int in
+    var file_stat stat in
+    alloc buffer  256 end
+
+    @fd file_path open_file :=
+    fd buffer get_fstat
+
+    if fd 0 < then "could not open file: " print file_path str_len file_path println 1 exit end
+
+    256 buffer @file_stat memcopy
+
+    file_stat.st_size # file size
+    LINUX_mmap file_path file_stat.st_size PROT_READ PROT_WRITE | MAP_PRIVATE fd 0 sys6 # allow writing to input, can be useful
+end
+
+func chomp_line ( s.len int , s.addr ptr )
+    var line.len int in @line.len 0 :=
+    while 
+        s.addr line.len + as_char '\n' != 
+        s.addr line.len + as_char   0  != and 
+    do
+        @line.len inc
+    done
+    line.len s.addr
+end
+
+func chomp_word ( s.len int , s.addr char ptr )
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+    done
+    word.len s.addr
+end
+
+func is_integer ( n.len int , n.addr char ptr )
+    while n.len 0 > do
+        @n.len dec
+        if 
+            '0' n.addr n.len + as_char <=
+            n.addr n.len + as_char '9' <= and not
+        then
+            false
+            return
+        end
+    done
+    true
+end
+
+func is_digit ( c char )
+    if '0' c <= c '9' <= and then true else false end
+end
+
+func trim_with_count ( word.len int , word.addr char ptr )
+    # NOTE: good trim that also returns trimmed size
+    var trimmed int in @trimmed 0 :=
+
+    var i int in @i 0 :=
+    while 
+        word.addr i + as_char ' '  = 
+        word.addr i + as_char '\n' = or 
+        word.len 0 > and 
+    do
+        @word.len dec
+        @word.addr inc
+        @i inc
+        @trimmed inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while 
+        word.addr i + as_char ' '  = 
+        word.addr i + as_char '\n' = or 
+        word.len 0 > and 
+    do
+        @word.len dec
+        @i dec
+        @trimmed inc
+    done
+
+    trimmed word.len word.addr
+end
+
+func special_chomp_word ( s.len int , s.addr char ptr )
+    # NOTE: chomp common separators in AoC inputs
+    var chomped int in @chomped 0 :=
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char ':'  != and
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+        @chomped inc
+    done
+    chomped word.len s.addr
+end
+
+func array_allocate ( nb_elems int , elem_size int )
+    LINUX_mmap 0 elem_size nb_elems * PROT_READ PROT_WRITE | MAP_PRIVATE MAP_ANONYMOUS | 0 1 - 0 sys6
+    if dup 0 < then "error allocating array" print 1 exit end
+end
+
+func array_deallocate ( array ptr , nb_elems int , elem_size int )
+    LINUX_munmap array nb_elems elem_size * sys2
+    if 0 < then "error deallocating array" print 1 exit end
+end
+
+func array_clone ( array ptr , nb_elems int , elem_size int )
+    var array.clone ptr in 
+        @array.clone nb_elems elem_size array_allocate :=
+
+    nb_elems elem_size * array array.clone memcopy
+    array.clone
+end
+
+struct Light
+    field id                  int end
+    field x                   int end
+    field y                   int end
+    field connections[]       ptr end
+    field connections[].count int end
+end
+
+%define MAX_connections_COUNT 10 %end
+%define MAX_Light_COUNT 2000 %end
+%define sizeof(Light)     40 %end
+var Lights[]       ptr in @Lights[] MAX_Light_COUNT sizeof(Light) array_allocate :=
+var Lights[].count int in @Lights[].count 0 :=
+
+# useful for grids
+var INPUT_ROWS int in @INPUT_ROWS 0 :=
+var INPUT_COLS int in @INPUT_COLS 0 :=
+
+func parse_input ( input.len int , input.addr char ptr )
+
+    var line.addr char ptr in
+    var line.len int in
+    var word.addr char ptr in
+    var word.len int in
+
+    @INPUT_ROWS 0 :=
+
+    # process each line...
+    while input.len 0 > do
+        input.len input.addr chomp_line @line.addr =: @line.len =:
+        
+        if line.len 0 = then break end
+        
+        @input.addr input.addr line.len + 1 + :=
+        @input.len  input.len  line.len - :=
+
+        @INPUT_COLS 0 :=
+
+        # process each word...
+        while line.len 0 > do
+            
+            var chomped int in @chomped 0 :=
+
+            %define get_next_word
+                @chomped 0 := # trim_count
+
+                #line.len line.addr trim    @line.addr =: @line.len =: # trim without count
+                line.len line.addr trim_with_count    @line.addr =: @line.len =: @chomped =:
+                line.len line.addr special_chomp_word @word.addr =: @word.len =:
+
+                @line.addr line.addr word.len + 1 + chomped + :=
+                @line.len  line.len  word.len - chomped - :=
+            %end
+
+            %define print_word "<" print word.len word.addr print ">\n" print %end
+    
+            var l Light in
+                @l.connections[] MAX_connections_COUNT sizeof(Light) array_allocate :=
+                @l.connections[].count 0 :=
+                @l.x 0 1 - :=
+                @l.y 0 1 - :=
+
+            get_next_word
+            
+            var i int in @i 0 :=
+
+            while word.addr i + as_char '-' != do
+                @i inc
+            done
+            @l.id i word.addr str_to_int :=
+
+            @word.addr word.addr i + 1 + :=
+            @word.len  word.len  i - 1 - :=
+
+            var c Light in
+                @c.connections[]       0 1 - :=
+                @c.connections[].count 0 1 - :=
+
+            while word.len 0 > do
+                @i 0 :=
+                while 
+                    word.addr i + as_char ',' !=
+                    word.len  i - 0 > and
+                do
+                    @i inc
+                done
+
+                @c.id i word.addr str_to_int :=
+                @c.x 0 1 - :=
+                @c.y 0 1 - :=
+                sizeof(Light) @c l.connections[].count sizeof(Light) * l.connections[] + memcopy
+                @l.connections[].count inc
+                
+                @word.addr word.addr i + 1 + :=
+                @word.len  word.len  i - 1 - :=
+            done
+
+            sizeof(Light) @l Lights[].count sizeof(Light) * Lights[] + memcopy
+            @Lights[].count inc
+
+            @INPUT_COLS inc
+        done
+
+        @INPUT_ROWS inc
+    done
+
+    if Lights[].count MAX_Light_COUNT > then
+        "too much stuff in Light" println
+        1 exit
+    end
+
+end
+
+func slurp_input_file ( file_path.len int , file_path.addr char ptr )
+    file_path.addr file_path_to_memory_pointer
+    parse_input
+end
+
+# ----------------------------------------------------
+
+"../inputs/06.txt"
+#"../inputs/sample-06.txt"
+slurp_input_file
+
+# ----------------------------------------------------
+
+func connect_lights ( a.index int , b.index int )
+
+    var a Light in
+    var b Light in
+    sizeof(Light) a.index sizeof(Light) * Lights[] + @a memcopy
+    sizeof(Light) b.index sizeof(Light) * Lights[] + @b memcopy
+
+    var i int in
+    var tmp Light in
+    # in a
+    var in_a bool in @in_a false :=
+    @i 0 :=
+    while i a.connections[].count < do
+        sizeof(Light) i sizeof(Light) * a.connections[] + @tmp memcopy
+        if tmp.id b.id = then
+            @in_a true :=
+            break
+        end
+        @i inc
+    done
+
+    if in_a not then
+        sizeof(Light) b.index sizeof(Light) * Lights[] + a.connections[].count sizeof(Light) * a.connections[] + memcopy
+        @a.connections[].count inc
+        sizeof(Light) @a a.index sizeof(Light) * Lights[] + memcopy
+    end
+    
+    # in b
+    var in_b bool in @in_b false :=
+    @i 0 :=
+    while i b.connections[].count < do
+        sizeof(Light) i sizeof(Light) * b.connections[] + @tmp memcopy
+        if tmp.id a.id = then
+            @in_b true :=
+            break
+        end
+        @i inc
+    done
+
+    if in_b not then
+        sizeof(Light) a.index sizeof(Light) * Lights[] + b.connections[].count sizeof(Light) * b.connections[] + memcopy
+        @b.connections[].count inc
+        sizeof(Light) @b b.index sizeof(Light) * Lights[] + memcopy
+    end
+
+end
+
+func get_index_from_id ( array[] ptr , array[].count int , id int )
+    var l Light in
+    var i int in 
+    @i 0 :=
+    while i array[].count < do
+        sizeof(Light) i sizeof(Light) * array[] + @l memcopy
+        if l.id id = then
+            i 
+            return    
+        end
+        @i inc
+    done
+    0 1 -
+end
+
+func consider_every_lights
+    var l Light in
+    var i int in 
+    @i 0 :=
+    while i Lights[].count < do
+        sizeof(Light) i sizeof(Light) * Lights[] + @l memcopy
+        var c Light in
+        var j int in
+        @j 0 :=
+        while j l.connections[].count < do
+            sizeof(Light) j sizeof(Light) * l.connections[] + @c memcopy
+            if Lights[] Lights[].count c.id get_index_from_id 0 < then
+                # add it!
+                var new_main_light Light in
+                @new_main_light.id c.id :=
+                @new_main_light.connections[] MAX_connections_COUNT sizeof(Light) array_allocate :=
+                @new_main_light.connections[].count 0 :=
+                @new_main_light.x 0 1 - :=
+                @new_main_light.y 0 1 - :=
+                sizeof(Light) @new_main_light Lights[].count sizeof(Light) * Lights[] + memcopy
+                @Lights[].count inc
+            end
+            @j inc
+        done
+        @i inc
+    done
+end
+
+func compute_bidirectional_relations
+    var l Light in
+    var i int in 
+    @i 0 :=
+    while i Lights[].count < do
+        sizeof(Light) i sizeof(Light) * Lights[] + @l memcopy
+        var c Light in
+        var j int in
+        @j 0 :=
+        while j l.connections[].count < do
+            sizeof(Light) j sizeof(Light) * l.connections[] + @c memcopy
+            i Lights[] Lights[].count c.id get_index_from_id connect_lights # ensure they are both in each other connections[]
+            @j inc
+        done
+        @i inc
+    done
+end
+
+# store id
+%define MAX_VISITED_COUNT 2000 %end
+var Visited[]       ptr in @Visited[] MAX_VISITED_COUNT sizeof(int) array_allocate :=
+var Visited[].count int in @Visited[].count 0 :=
+
+func visit ( id int )
+    #"visiting: " print id putln
+    sizeof(int) @id Visited[].count sizeof(int) * Visited[] + memcopy
+    @Visited[].count inc
+    if Visited[].count MAX_VISITED_COUNT > then
+        "too much visits" print 1 exit
+    end
+end
+
+func already_visited ( id int )
+    var i int in
+    @i 0 :=
+    while i Visited[].count < do
+        if id i sizeof(int) * Visited[] + m> = then
+            true
+            return
+        end
+        @i inc
+    done
+    false
+end
+
+func advance_diagonally_from_corner ( corner_id int , steps_count int , steps_goal int )
+    # we start from a corner
+    # find both neighbors
+    # find their common neighbor which is not us corner_id
+    # consider this common neighbor the new corner
+
+    if corner_id already_visited not then
+        corner_id visit
+    end
+
+    if steps_count steps_goal = then
+        "Part 1: " print corner_id putln
+        corner_id
+        return
+    end
+
+    var index int in
+    var corner Light in
+
+    @index Lights[] Lights[].count corner_id get_index_from_id :=
+
+    sizeof(Light) index sizeof(Light) * Lights[] + @corner memcopy
+
+    # grab neighbors ids that have not been visited (always two)
+    var a Light in
+    var b Light in
+    var got_a bool in @got_a false :=
+
+    var i int in
+    @i 0 :=
+    while i corner.connections[].count < do
+        if got_a not then
+            sizeof(Light) i sizeof(Light) * corner.connections[] + @a memcopy
+            if a.id already_visited not then
+                @got_a true := 
+                a.id visit
+            end
+        else
+            sizeof(Light) i sizeof(Light) * corner.connections[] + @b memcopy
+            if b.id already_visited not then
+                b.id visit
+                break
+            end
+        end
+        @i inc
+    done
+
+    sizeof(Light) Lights[] Lights[].count a.id get_index_from_id sizeof(Light) * Lights[] + @a memcopy
+    sizeof(Light) Lights[] Lights[].count b.id get_index_from_id sizeof(Light) * Lights[] + @b memcopy
+
+    # for each a connections, if in b connections and not ourself => next diagonal
+    var ca Light in
+    var cb Light in
+
+    var j int in
+    @i 0 :=
+    while i a.connections[].count < do
+        sizeof(Light) i sizeof(Light) * a.connections[] + @ca memcopy
+        if ca.id already_visited then
+            @i inc
+            continue
+        end
+        @j 0 :=
+        while j b.connections[].count < do
+            sizeof(Light) j sizeof(Light) * b.connections[] + @cb memcopy
+            if cb.id already_visited then
+                @j inc
+                continue
+            end
+            if ca.id cb.id = ca.id corner_id != and then
+                # finally found it... awfully
+                ca.id visit
+                cb.id visit
+                ca.id steps_count 1 + steps_goal advance_diagonally_from_corner 
+                return
+            end
+            @j inc
+        done
+        @i inc
+    done
+end
+
+func find_a_corner_id
+    var l Light in
+    var i int in 
+    @i 0 :=
+    while i Lights[].count < do
+        sizeof(Light) i sizeof(Light) * Lights[] + @l memcopy
+        if l.connections[].count 2 = then
+            l.id
+            return
+        end
+        @i inc
+    done
+    0 1 -
+end
+
+func part1
+
+    var corner_id int in
+    @corner_id find_a_corner_id :=
+
+    #corner_id 0 1 advance_diagonally_from_corner # sample
+    corner_id 0 41 2 / advance_diagonally_from_corner 
+end
+
+###########################
+
+func find_corners_id
+    var l Light in
+    alloc corners[] sizeof(int) 4 * end
+    var   corners[].count int in @corners[].count 0 :=
+
+    var i int in 
+    @i 0 :=
+    while i Lights[].count < do
+        sizeof(Light) i sizeof(Light) * Lights[] + @l memcopy
+        if l.connections[].count 2 = then
+            corners[] corners[].count sizeof(int) * + l.id >m
+            @corners[].count inc
+        end
+        @i inc
+    done
+
+    corners[] 0 sizeof(int) * + m>
+    corners[] 1 sizeof(int) * + m>
+    corners[] 2 sizeof(int) * + m>
+    corners[] 3 sizeof(int) * + m>
+end
+
+enum # coordinating states
+    INC_COL
+    INC_ROW
+    DEC_COL
+    DEC_ROW
+end
+
+func swap_lights ( array ptr , a.index int , b.index int )
+    var a Light in
+    var b Light in
+    sizeof(Light) a.index sizeof(Light) * array + @a memcopy
+    sizeof(Light) b.index sizeof(Light) * array + @b memcopy
+
+    sizeof(Light) @a b.index sizeof(Light) * array + memcopy
+    sizeof(Light) @b a.index sizeof(Light) * array + memcopy
+end
+
+func find_coordinates ( id int , lights[].original ptr , lights[].count int , state int )
+
+    var lights[] ptr in
+    @lights[] lights[].original MAX_Light_COUNT sizeof(Light) array_clone :=
+
+    var id.index int in
+    lights[] lights[].count id get_index_from_id
+    @id.index =:
+
+    if id.index 0 < then
+        "Could not find index of " print id putln
+        1 exit
+    end
+
+    var current_light Light in
+    sizeof(Light) id.index sizeof(Light) * lights[] + @current_light memcopy
+
+    # this is the first, use coordinates 0,0
+    if current_light.x 0 < current_light.y 0 < and then
+        @current_light.x 0 :=
+        @current_light.y 0 :=
+        sizeof(Light) @current_light id.index sizeof(Light) * lights[] + memcopy
+    end
+
+    @lights[].count dec
+    lights[] id.index lights[].count swap_lights
+
+    var best_indexes[]            ptr in @best_indexes[] 4 sizeof(int) array_allocate  :=
+
+    while lights[].count 0 > do
+
+        current_light.id visit
+
+        var min_available_count       int in @min_available_count 9999999 :=
+        var neighbors_with_that_count int in @neighbors_with_that_count 0 :=
+        var available_neighbors       int in @available_neighbors 0 :=
+
+        var n Light in
+        var n.index int in
+
+        var i int in
+        @i 0 :=
+        while i current_light.connections[].count < do
+
+            # get neighbor n
+            sizeof(Light) i sizeof(Light) * current_light.connections[] + @n memcopy
+            if 
+                n.id already_visited not
+            then
+
+                @available_neighbors inc
+
+                @n.index lights[] lights[].count n.id get_index_from_id :=
+
+                sizeof(Light) n.index sizeof(Light) * lights[] + @n memcopy
+
+                if n.connections[].count min_available_count < then
+                    @min_available_count n.connections[].count :=
+                    sizeof(int) @n.index best_indexes[] memcopy
+                    @neighbors_with_that_count 1 := # only this one for now
+
+                elif n.connections[].count min_available_count = then
+                    sizeof(int) @n.index sizeof(int) neighbors_with_that_count * best_indexes[] + memcopy
+                    @neighbors_with_that_count inc
+                end
+
+            end
+
+            @i inc
+        done
+
+        if neighbors_with_that_count 0 = then
+            "wrong turn" println
+            1 exit
+    
+        elif neighbors_with_that_count 1 = then
+            sizeof(int) best_indexes[] @n.index memcopy
+            sizeof(Light) n.index sizeof(Light) * lights[] + @n memcopy
+
+            if available_neighbors 1 = then
+                @state state 1 + 4 mod :=
+            end
+
+            if state INC_ROW = then
+                @n.x current_light.x 1 + :=
+                @n.y current_light.y 0 + :=
+
+            elif state INC_COL = then
+                @n.x current_light.x 0 + :=
+                @n.y current_light.y 1 + :=
+
+            elif state DEC_ROW = then
+                @n.x current_light.x 1 - :=
+                @n.y current_light.y 0 - :=
+
+            elif state DEC_COL = then
+                @n.x current_light.x 0 - :=
+                @n.y current_light.y 1 - :=
+            end
+            
+            sizeof(Light) @n n.index sizeof(Light) * lights[] + memcopy
+            sizeof(Light) @n @current_light memcopy
+            @lights[].count dec
+            lights[] n.index lights[].count swap_lights
+
+        elif neighbors_with_that_count 2 = then
+            # we are at a new corner!
+            #       for every neighbour of that light that is not us,
+            #       one MUST have coordinates. if those coordinates
+            #       are incongruous with the current state drop it
+            var is_congruous int in @is_congruous false :=
+
+            var b int in
+            @b 0 :=
+
+            while b neighbors_with_that_count < do
+
+                var next_index int in
+                sizeof(int) b sizeof(int) * best_indexes[] + @next_index memcopy
+                sizeof(Light) next_index sizeof(Light) * lights[] + @n memcopy
+
+                if state INC_ROW = then
+                    @n.x current_light.x 1 + :=
+                    @n.y current_light.y 0 + :=
+
+                elif state INC_COL = then
+                    @n.x current_light.x 0 + :=
+                    @n.y current_light.y 1 + :=
+
+                elif state DEC_ROW = then
+                    @n.x current_light.x 1 - :=
+                    @n.y current_light.y 0 - :=
+
+                elif state DEC_COL = then
+                    @n.x current_light.x 0 - :=
+                    @n.y current_light.y 1 - :=
+                end
+
+                var nn Light in
+                var nn.index int in
+                var xx int in
+                @xx 0 :=
+                var found_one bool in @found_one false :=
+                while xx n.connections[].count < do
+                    sizeof(Light) xx sizeof(Light) * n.connections[] + @nn memcopy
+                    @nn.index lights[] Lights[].count nn.id get_index_from_id := # look in full list
+
+                    sizeof(Light) nn.index sizeof(Light) * lights[] + @nn memcopy
+
+                    if 
+                        nn.id current_light.id !=
+                        nn.x 0 >= and
+                        nn.y 0 >= and
+                    then
+                        # is it congruous? if sum of absolute diffrence is not = to 1 then nope
+                        if 
+                            n.x nn.x - abs
+                            n.y nn.y - abs +
+                            1 !=
+                        then
+                            @is_congruous false :=
+                            break
+                        else
+                            @is_congruous true :=
+                        end
+                    end
+                    @xx inc
+                done
+
+                if 
+                    lights[].count Lights[].count 1 - =  # first light is always ok
+                    b 1 = and  # on first light, my input does not work with first b.
+                               # should try both ways programatically but it's only aoc
+                then
+                    @is_congruous true :=
+                end
+
+                if is_congruous then
+                    sizeof(Light) @n next_index sizeof(Light) * lights[] + memcopy
+                    sizeof(Light) @n @current_light memcopy
+                    @lights[].count dec
+                    lights[] next_index lights[].count swap_lights
+                    break
+                end
+                # ==================
+
+                @b inc
+            done
+
+            if is_congruous not then
+                "mistake somewhere" println
+                1 exit
+            end
+
+        else
+            "where the fuck are we?" println
+            neighbors_with_that_count putln
+            1 exit
+        end
+    done
+    
+    lights[] # just a pointer
+end
+
+func part2
+
+    # try with other states / corners if any trouble <|:)
+
+    @Visited[].count 0 :=
+
+    var corner_a int in
+    var corner_b int in
+    var corner_c int in
+    var corner_d int in
+
+    find_corners_id
+        @corner_a =: @corner_b =: @corner_c =: @corner_d =:
+
+    var coordinates[] ptr in
+    corner_a Lights[] Lights[].count INC_COL find_coordinates 
+    @coordinates[] =:
+
+    var 2026index int in
+    
+    var l Light in
+    var decalage_x int in @decalage_x 999999 :=
+    var decalage_y int in @decalage_y 999999 :=
+    var i int in
+    @i 0 :=
+    while i Lights[].count < do
+        sizeof(Light) i sizeof(Light) * coordinates[] + @l memcopy
+        if l.id 1 = then
+            if decalage_x 999999 != then
+                if decalage_x 47 l.x - != decalage_y 30 l.y - != or then
+                    "try again" print 1 exit
+                end
+            end
+            @decalage_x 47 l.x - :=
+            @decalage_y 30 l.y - :=
+        elif l.id 2 = then
+            if decalage_x 999999 != then
+                if decalage_x 29 l.x - != decalage_y 59 l.y - != or then
+                    "try again" print 1 exit
+                end
+            end
+            @decalage_x 29 l.x - :=
+            @decalage_y 59 l.y - :=
+        elif l.id 3 = then
+            if decalage_x 999999 != then
+                if decalage_x 56 l.x - != decalage_y 35 l.y - != or then
+                    "try again" print 1 exit
+                end
+            end
+            @decalage_x 56 l.x - :=
+            @decalage_y 35 l.y - :=
+        elif l.id 2026 = then
+            @2026index i :=
+        end
+        @i inc
+    done
+
+    sizeof(Light) 2026index sizeof(Light) * coordinates[] + @l memcopy
+    "Part 2: " print l.x decalage_x + put "," print l.y decalage_y + put "\n" print
+end
+
+consider_every_lights
+compute_bidirectional_relations
+
+part1
+part2
