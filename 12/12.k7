@@ -1,0 +1,837 @@
+#    +-------------------------------------------+
+#    | * Advent Of Code 2026 *                   |
+#    | * Day 12 *                                |
+#    +-------------------------------------------+
+#    | * compiler version: k7 (master#4cc31a6) * |
+#    +-------------------------------------------+
+
+import "linux"
+import "ctypes"
+import "memory"
+import "io"
+
+# ----------------------------------------------------
+# Boiler stuff
+
+%define +INF 9223372036854888 %end
+%define inc dup ! 1 + := %end
+%define dec dup ! 1 - := %end
+%define as_char (8)>     %end
+%define sizeof(char) 1   %end
+%define sizeof(int)  8   %end
+%define println print "\n" print %end
+%define putln   put   "\n" print %end
+
+func file_path_to_memory_pointer ( file_path char ptr )
+    var fd         int in
+    var file_stat stat in
+    alloc buffer  256 end
+
+    @fd file_path open_file :=
+    fd buffer get_fstat
+
+    if fd 0 < then "could not open file: " print file_path str_len file_path println 1 exit end
+
+    256 buffer @file_stat memcopy
+
+    file_stat.st_size # file size
+    #LINUX_mmap file_path file_stat.st_size PROT_READ MAP_PRIVATE fd 0 sys6 # ptr addr
+    LINUX_mmap file_path file_stat.st_size PROT_READ PROT_WRITE | MAP_PRIVATE fd 0 sys6 # allow writing to input, can be useful
+end
+
+func chomp_line ( s.len int , s.addr ptr )
+    var line.len int in @line.len 0 :=
+    while 
+        s.addr line.len + as_char '\n' != 
+        s.addr line.len + as_char   0  != and 
+    do
+        @line.len inc
+    done
+    line.len s.addr
+end
+
+func chomp_word ( s.len int , s.addr char ptr )
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+    done
+    word.len s.addr
+end
+
+func trim ( word.len int , word.addr char ptr )
+
+    var i int in @i 0 :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @word.addr inc
+        @i inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @i dec
+    done
+
+    word.len word.addr
+end
+
+func is_integer ( n.len int , n.addr char ptr )
+    while n.len 0 > do
+        @n.len dec
+        if 
+            '0' n.addr n.len + as_char <=
+            n.addr n.len + as_char '9' <= and not
+        then
+            false
+            return
+        end
+    done
+    true
+end
+
+func is_digit ( c char )
+    if '0' c <= c '9' <= and then true else false end
+end
+
+func trim_with_count ( word.len int , word.addr char ptr )
+    # NOTE: good trim that also returns trimmed size
+    var trimmed int in @trimmed 0 :=
+
+    var i int in @i 0 :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @word.addr inc
+        @i inc
+        @trimmed inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @i dec
+        @trimmed inc
+    done
+
+    trimmed word.len word.addr
+end
+
+func special_chomp_word ( s.len int , s.addr char ptr )
+    # NOTE: chomp common separators in AoC inputs
+    var chomped int in @chomped 0 :=
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char ','  != and
+        s.addr word.len + as_char ':'  != and
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+        @chomped inc
+    done
+    chomped word.len s.addr
+end
+
+func array_allocate ( nb_elems int , elem_size int )
+    LINUX_mmap 0 elem_size nb_elems * PROT_READ PROT_WRITE | MAP_PRIVATE MAP_ANONYMOUS | 0 1 - 0 sys6
+    if dup 0 < then "error allocating array" print 1 exit end
+end
+
+func array_deallocate ( array ptr , nb_elems int , elem_size int )
+    LINUX_munmap array nb_elems elem_size * sys2
+    if 0 < then "error deallocating array" print 1 exit end
+end
+
+func array_clone ( array ptr , nb_elems int , elem_size int )
+    var array.clone ptr in 
+        @array.clone nb_elems elem_size array_allocate :=
+
+    nb_elems elem_size * array array.clone memcopy
+    array.clone
+end
+
+func print_array ( array ptr , nb_elems int , elem_size int )
+    var i int in @i 0 :=
+    while i nb_elems < do
+        i elem_size * array + m> put " " print
+        @i inc
+    done
+    "\n-------------" println
+end
+
+func get ( dst ptr , index int , size int , src[] ptr )
+    size index size * src[] + dst memcopy
+end
+
+func push ( src ptr , index int , size int , dst ptr )
+    size src index size * dst + memcopy
+end
+
+#-------------------------------------------------------
+
+var MAPS_ROWS int in @MAPS_ROWS 0 :=
+var MAPS_COLS int in @MAPS_COLS 0 :=
+
+struct Map
+    field name             int end # <- ascii value of name
+    field recursive[]      ptr end
+    field mundane[]        ptr end
+end
+
+%define MAX_MAPS_COUNT 20 %end
+%define sizeof(Map)    24 %end
+var Maps[]       ptr in @Maps[] MAX_MAPS_COUNT sizeof(Map) array_allocate :=
+var Maps[].count int in @Maps[].count 0 :=
+
+%define INPUT_MAX_ROWS 30 %end
+%define INPUT_MAX_COLS 30 %end
+
+func parse_input ( input.len int , input.addr char ptr )
+
+    var line.addr char ptr in
+    var line.len int in
+    var word.addr char ptr in
+    var word.len int in
+
+    # process each line...
+    while input.len 0 > do
+
+        input.len input.addr chomp_line @line.addr =: @line.len =:
+
+        if line.len 0 = then 
+            #break
+            @input.addr input.addr 1 + :=
+            @input.len  input.len  1 - :=
+            continue
+        end
+        
+        @input.addr input.addr line.len + 1 + :=
+        @input.len  input.len  line.len - :=
+
+        # process each word...
+        while line.len 0 > do
+            
+            var chomped int in @chomped 0 :=
+
+            %define get_next_word
+                @chomped 0 := # trim_count
+
+                line.len line.addr trim    @line.addr =: @line.len =: # trim without count
+                line.len line.addr special_chomp_word @word.addr =: @word.len =:
+
+                @line.addr line.addr word.len + 1 + chomped + :=
+                @line.len  line.len  word.len - chomped - :=
+            %end
+
+            %define print_word "<" print word.len word.addr print ">\n" print %end
+
+            var has_recursive_map bool in @has_recursive_map false :=
+            var has_mundane_map bool in @has_mundane_map false :=
+
+            get_next_word
+
+            var map Map in
+            @MAPS_ROWS 0 :=
+            @map.recursive[] INPUT_MAX_ROWS INPUT_MAX_COLS * sizeof(char) array_allocate :=
+            @map.mundane[]   INPUT_MAX_ROWS INPUT_MAX_COLS * sizeof(char) array_allocate :=
+
+            if word.len word.addr "Room" str_cmp then
+                get_next_word
+                # "F"
+                @map.name word.addr 1 + as_char :=
+
+                #"ROOM: " print 1 @map.name println
+
+                get_next_word # <>
+
+                # recursive
+                #"\nRecursive: " println
+                get_next_word
+                @MAPS_COLS word.len :=
+                while word.len 0 != do
+                    MAPS_COLS word.addr MAPS_ROWS MAPS_COLS * map.recursive[] + memcopy
+                    #print_word
+                    get_next_word
+                    @MAPS_ROWS inc
+                done
+               
+                # mundane
+                #"\nMundane: " println
+                @MAPS_ROWS 0 :=
+                get_next_word
+                while word.len 0 != do
+                    MAPS_COLS word.addr MAPS_ROWS MAPS_COLS * map.mundane[] + memcopy
+                    #print_word
+                    get_next_word
+                    @MAPS_ROWS inc
+                done
+
+                #TODO: add map
+                @map Maps[].count sizeof(Map) Maps[] push
+                @Maps[].count inc
+
+                #"Dimensions : " print MAPS_ROWS put "x" print MAPS_COLS putln
+                #"Recursive bar: " MAPS_ROWS MAPS_COLS * map.recursive[] println
+                #"Mundane bar: " MAPS_ROWS MAPS_COLS * map.mundane[] println
+               
+                #"----------------" println
+
+            end
+
+        done
+        
+    done
+    @MAPS_ROWS MAPS_COLS := # square grids
+end
+
+func slurp_input_file ( file_path.len int , file_path.addr char ptr )
+    file_path.addr file_path_to_memory_pointer
+    parse_input
+end
+
+# ----------------------------------------------------
+
+"../inputs/12.txt"
+#"../inputs/sample-12.txt"
+slurp_input_file
+
+var part1_res int in
+var part2_res int in
+
+# ----------------------------------------------------
+
+func get_recursive ( name int )
+    var map Map in
+    var i int in
+    @i 0 :=
+
+    while i Maps[].count < do
+        @map i sizeof(Map) Maps[] get
+        if name map.name = then
+            map.recursive[]
+            return
+        end
+        @i inc
+    done
+end
+
+func get_mundane ( name int )
+    var map Map in
+    var i int in
+    @i 0 :=
+    while i Maps[].count < do
+        @map i sizeof(Map) Maps[] get
+        if name map.name = then
+            map.mundane[]
+            return
+        end
+        @i inc
+    done
+end
+
+func get_recursive_name_from_here ( map.name int , rx int , ry int )
+    var name char in
+    sizeof(char) rx MAPS_COLS * ry + sizeof(char) * map.name get_recursive + @name memcopy
+    name 0 +
+end
+
+func is_a_wall ( map.name int , mx int , my int )
+    var c char in
+    sizeof(char) mx MAPS_COLS * my + sizeof(char) * map.name get_mundane + @c memcopy
+    if c '#' = then true else false end
+end
+
+enum 
+    UP DOWN LEFT RIGHT
+end
+
+struct Queue_Element
+    field steps int end
+    field row   int end
+    field col   int end
+    field side  int end # UP/DOWN/LEFT/RIGHT
+end
+%define sizeof(Queue_Element) 32 %end
+%define MAX_QUEUE_COUNT  10000 %end
+
+struct Visited
+    field row  int end
+    field col  int end
+    field side int end
+end
+%define sizeof(Visited) 24 %end
+
+func visit ( row int , col int , side int , visited[] ptr , visited[].count int )
+    var v Visited in 
+        @v.row  row  :=
+        @v.col  col  :=
+        @v.side side :=
+
+    @v visited[].count sizeof(Visited) visited[] push
+end
+
+func already_visited ( row int , col int , side int , visited[] ptr , visited[].count int )
+    var v Visited in  
+    var i int in
+    @i 0 :=
+    while i visited[].count < do
+        @v i sizeof(Visited) visited[] get
+        if 
+            v.row  row  =
+            v.col  col  = and
+            v.side side = and
+        then
+            true
+            return
+        end
+        @i inc
+    done
+    false
+end
+
+struct Cached
+    field name  int end
+    field start int end
+    field stop  int end
+    field steps int end
+end
+%define sizeof(Cached) 32 %end
+
+var Cached[]       ptr in @Cached[] MAX_QUEUE_COUNT sizeof(Cached) array_allocate :=
+var Cached[].count int in @Cached[].count 0 :=
+
+func is_cached ( name int , start int , stop int )
+    # if true returns the cached value else negative
+    var i int in
+    var c Cached in
+    @i 0 :=
+    while i Cached[].count < do
+        @c i sizeof(Cached) Cached[] get
+        if 
+            name  c.name =
+            start c.start = and
+            stop  c.stop  = and
+        then
+            c.steps
+            return
+        end
+        @i inc
+    done 
+    0 1 -
+end
+
+func cache_it ( name int , start int , stop int , steps int )
+    if name start stop is_cached 0 > then return end
+    var c Cached in
+    @c.name name :=
+    @c.start start :=
+    @c.stop stop :=
+    @c.steps steps :=
+    @c Cached[].count sizeof(Cached) Cached[] push
+    @Cached[].count inc
+end
+
+func sort ( queue[] ptr , queue[].cursor int , queue[].count int )
+
+    if queue[].count 1 <= then return end
+
+    var e0 Queue_Element in
+    var best_steps int in @best_steps 999999999 :=
+    var best_index int in @best_index 0 1 - :=
+
+    var i int in
+    @i queue[].cursor :=
+
+    while i queue[].count queue[].cursor + < do
+        @e0 i sizeof(Queue_Element) queue[] get
+
+        if e0.steps best_steps < then
+
+            @best_steps e0.steps :=
+            @best_index i :=
+
+        end
+        @i inc
+    done
+    
+    var e1 Queue_Element in
+    @e1 queue[].cursor sizeof(Queue_Element) queue[] get
+    @e0 best_index     sizeof(Queue_Element) queue[] get
+
+    @e0 queue[].cursor sizeof(Queue_Element) queue[] push
+    @e1 best_index     sizeof(Queue_Element) queue[] push
+end
+
+func shortest_path ( name int , start int , stop int )
+    # given "name" get mundane map and compute shortest from start->stop
+
+    var x int in  # start point
+    var y int in  # start point
+    var sx int in # stop point
+    var sy int in # stop point
+
+    if   start UP    = then @x 0             := @y MAPS_COLS 2 / :=
+    elif start DOWN  = then @x MAPS_ROWS 1 - := @y MAPS_COLS 2 / :=
+    elif start LEFT  = then @x MAPS_ROWS 2 / := @y 0 :=
+    elif start RIGHT = then @x MAPS_ROWS 2 / := @y MAPS_COLS 1 - :=
+    end
+
+    if   stop UP    = then @sx 0             := @sy MAPS_COLS 2 / :=
+    elif stop DOWN  = then @sx MAPS_ROWS 1 - := @sy MAPS_COLS 2 / :=
+    elif stop LEFT  = then @sx MAPS_ROWS 2 / := @sy 0 :=
+    elif stop RIGHT = then @sx MAPS_ROWS 2 / := @sy MAPS_COLS 1 - :=
+    end
+
+    var visited[]        ptr in @visited[] MAX_QUEUE_COUNT sizeof(Visited) array_allocate :=
+    var visited[].count  int in @visited[].count  0 :=
+
+    var queue[]        ptr in @queue[] MAX_QUEUE_COUNT sizeof(Queue_Element) array_allocate :=
+    var queue[].count  int in @queue[].count  0 :=
+    var queue[].cursor int in @queue[].cursor 0 :=
+    
+    var ne Queue_Element in
+
+    x y start visited[] visited[].count visit
+    @visited[].count inc
+
+    var e Queue_Element in
+        @e.steps           1  := # make a step immediately
+
+        if   start UP    = then @e.row x 1 + := @e.col y :=
+        elif start DOWN  = then @e.row x 1 - := @e.col y :=
+        elif start LEFT  = then @e.row x     := @e.col y 1 + :=
+        elif start RIGHT = then @e.row x     := @e.col y 1 - :=
+        end
+
+        @e.side start :=
+
+    @e queue[].count sizeof(Queue_Element) queue[] push
+    @queue[].count inc
+
+    var steps int in @steps +INF :=
+
+    while queue[].count 0 > do
+
+
+        # queue pop
+        @e queue[].cursor sizeof(Queue_Element) queue[] get
+        @queue[].count  dec
+        @queue[].cursor inc
+
+        if name e.row e.col is_a_wall then
+            continue
+        end
+
+        if e.row e.col start visited[] visited[].count already_visited then
+            continue
+        else
+            e.row e.col start visited[] visited[].count visit
+            @visited[].count inc
+        end
+
+        if 
+            e.row sx = 
+            e.col sy = and
+        then
+            # it is an exit
+            @steps e.steps :=
+            break
+        end
+
+        # UP
+        if e.row 0 > then
+            @ne.side start :=
+            @ne.row e.row 1 - :=
+            @ne.col e.col :=
+            @ne.steps e.steps 1 + :=
+            @ne queue[].count queue[].cursor + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+        end
+        
+        # DOWN
+        if e.row MAPS_ROWS 1 - < then
+            @ne.side start :=
+            @ne.row e.row 1 + :=
+            @ne.col e.col :=
+            @ne.steps e.steps 1 + :=
+            @ne queue[].count queue[].cursor + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+        end
+
+        # LEFT
+        if e.col 0 > then
+            @ne.side start :=
+            @ne.row e.row :=
+            @ne.col e.col 1 - :=
+            @ne.steps e.steps 1 + :=
+            @ne queue[].count queue[].cursor + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+        end
+
+        # RIGHT
+        if e.col MAPS_COLS 1 - < then
+            @ne.side start :=
+            @ne.row e.row :=
+            @ne.col e.col 1 + :=
+            @ne.steps e.steps 1 + :=
+            @ne queue[].count queue[].cursor + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+        end
+
+        queue[] queue[].cursor queue[].count sort
+
+    done
+    
+    name start stop steps cache_it
+
+    visited[] MAX_QUEUE_COUNT sizeof(Visited) array_deallocate
+    queue[]   MAX_QUEUE_COUNT sizeof(Visited) array_deallocate
+
+    steps
+
+end
+
+func in_stops ( row int , col int , side int , stops[] ptr , stops[].count int )
+
+    var v Visited in  
+    var i int in
+    @i 0 :=
+    while i stops[].count < do
+        @v i sizeof(Visited) stops[] get
+        if 
+            v.row  row  =
+            v.col  col  = and
+            v.side side = and
+        then
+            true
+            return
+        end
+        @i inc
+    done
+    false
+end
+
+struct Cached_Shenanigan
+    field name  int end
+    field depth int end
+    field start int end
+    field stop  int end
+    field steps int end
+end
+%define sizeof(Cached_Shenanigan) 40 %end
+
+var Cached_Shenanigan[]       ptr in @Cached_Shenanigan[] MAX_QUEUE_COUNT sizeof(Cached_Shenanigan) array_allocate :=
+var Cached_Shenanigan[].count int in @Cached_Shenanigan[].count 0 :=
+
+func is_cached_shenanigan ( name int , depth int , start int , stop int )
+    # if true returns the cached value else negative
+    var i int in
+    var c Cached_Shenanigan in
+    @i 0 :=
+    while i Cached_Shenanigan[].count < do
+        @c i sizeof(Cached_Shenanigan) Cached_Shenanigan[] get
+        if 
+            name  c.name =
+            depth c.depth = and
+            start c.start = and
+            stop  c.stop  = and
+        then
+            c.steps
+            return
+        end
+        @i inc
+    done 
+    0 1 -
+end
+
+func cache_it_shenanigan ( name int , depth int , start int , stop int , steps int )
+    var c Cached_Shenanigan in
+    @c.name name :=
+    @c.depth depth :=
+    @c.start start :=
+    @c.stop stop :=
+    @c.steps steps :=
+    @c Cached_Shenanigan[].count sizeof(Cached_Shenanigan) Cached_Shenanigan[] push
+    @Cached_Shenanigan[].count inc
+end
+
+func get_out_of_this_shenanigan ( name int , depth int , start int , stop int )
+
+    # Thx to Jonathan Paulson
+
+    # <<<<< cache from this func
+    var cache int in 
+    @cache name depth start stop is_cached_shenanigan :=
+
+    if cache 0 >= then
+        cache
+        return
+    end
+    # <<<<<
+
+    if depth 0 = then
+
+        @cache name start stop is_cached :=
+       
+        var res int in
+
+        if cache 0 < then
+            @res name start stop shortest_path :=
+        else
+            @res cache :=
+        end
+
+        name depth start stop res cache_it_shenanigan # <<< cache this
+        res
+
+        return
+    end
+
+    var queue[]        ptr in @queue[] MAX_QUEUE_COUNT sizeof(Queue_Element) array_allocate :=
+    var queue[].count  int in @queue[].count  0 :=
+    var queue[].cursor int in @queue[].cursor 0 :=
+
+    var visited[]       ptr in @visited[] MAX_QUEUE_COUNT sizeof(Queue_Element) array_allocate :=
+    var visited[].count int in @visited[].count 0 :=
+    
+    var stops[]       ptr in @stops[] MAX_QUEUE_COUNT sizeof(Queue_Element) array_allocate :=
+    var stops[].count int in @stops[].count 0 :=
+
+    var e  Queue_Element in # <-- elem
+    var ne Queue_Element in # <-- next elem
+    var s Visited in       # <-- stops
+    var v Visited in       # <-- visited
+
+    var i int in
+    @i 0 :=
+    while i MAPS_ROWS < do
+
+        if   start UP    = then @e.row 0 :=             @e.col i :=
+        elif start DOWN  = then @e.row MAPS_ROWS 1 - := @e.col i :=
+        elif start LEFT  = then @e.row i :=             @e.col 0 :=
+        elif start RIGHT = then @e.row i :=             @e.col MAPS_COLS 1 - :=
+        end
+    
+        @e.steps 0 :=
+        @e.side start :=
+
+        @e queue[].count sizeof(Queue_Element) queue[] push
+        @queue[].count inc
+
+        if   stop UP    = then @s.row 0 :=             @s.col i :=
+        elif stop DOWN  = then @s.row MAPS_ROWS 1 - := @s.col i :=
+        elif stop LEFT  = then @s.row i :=             @s.col 0 :=
+        elif stop RIGHT = then @s.row i :=             @s.col MAPS_COLS 1 - :=
+        end
+
+        @s.side stop :=
+
+        @s stops[].count sizeof(Visited) stops[] push
+        @stops[].count inc
+
+        @i inc
+    done
+
+    while queue[].count 0 > do
+
+        # queue pop
+        @e queue[].cursor sizeof(Queue_Element) queue[] get
+        @queue[].count  dec
+        @queue[].cursor inc
+
+        if 
+            0      e.row     <= 
+            e.row  MAPS_ROWS <  and 
+            0      e.col     <= 
+            e.col  MAPS_COLS <  and 
+            and not 
+        then
+            continue
+        end
+
+        if e.row e.col e.side visited[] visited[].count already_visited then
+            continue
+        else
+            e.row e.col e.side visited[] visited[].count visit
+            @visited[].count inc
+        end
+
+        if 
+            e.row e.col e.side stops[] stops[].count in_stops
+        then
+
+            name depth start stop e.steps cache_it_shenanigan # <<<< cache this
+            e.steps
+
+            return
+        end
+
+        var cost      int in 
+        var next_side int in
+
+        @next_side UP :=
+        while next_side RIGHT <= do
+
+            if next_side e.side != then
+
+                var next_name int in
+                @next_name  name e.row e.col get_recursive_name_from_here :=
+
+                next_name
+                depth 1 -
+                e.side
+                next_side
+                    get_out_of_this_shenanigan 
+                    @cost =:
+
+                if cost +INF < then
+                    @ne.steps e.steps cost + :=
+                    @ne.row   e.row :=
+                    @ne.col   e.col :=
+                    @ne.side  next_side :=
+                    @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
+                    @queue[].count inc
+                end
+
+            end
+            @next_side inc
+        done
+
+        if   e.side UP    = then @ne.side DOWN  := @ne.row 0 1 - := @ne.col 0     :=
+        elif e.side DOWN  = then @ne.side UP    := @ne.row 1     := @ne.col 0     :=
+        elif e.side LEFT  = then @ne.side RIGHT := @ne.row 0     := @ne.col 0 1 - :=
+        elif e.side RIGHT = then @ne.side LEFT  := @ne.row 0     := @ne.col 1     :=
+        end
+        
+        @ne.steps  e.steps 1 +    :=
+        @ne.row    e.row ne.row + :=
+        @ne.col    e.col ne.col + :=
+        
+        @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
+        @queue[].count inc
+
+    done
+
+    visited[] MAX_QUEUE_COUNT sizeof(Visited) array_deallocate
+    queue[]   MAX_QUEUE_COUNT sizeof(Visited) array_deallocate
+    stops[]   MAX_QUEUE_COUNT sizeof(Visited) array_deallocate
+
+    name depth start stop +INF cache_it_shenanigan # <<< cache this
+    +INF
+end
+
+func part1
+    # Perform 9 (!) recursive expansions... learn to read!
+    # It's +8 AFTER expanding 'T'!
+    'T' 8 1 + LEFT RIGHT get_out_of_this_shenanigan
+end
+
+@part1_res part1 :=
+
+"Part 1: " print part1_res put "\n" print
+"Part 2: Merry Xmas '26\n" print
