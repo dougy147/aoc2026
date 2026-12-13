@@ -1,8 +1,10 @@
 Fourth year enjoying [Advent of Code](https://adventofcode.com/2026)! 
 
-Still 100% **NI**<sup>[1](#natural-idiocy)</sup> solutions, still no external library.
+| AI | NI<sup>[1](#natural-idiocy)</sup> |
+|:--:|:----------------------------------|
+| 0% |             100%                  |
 
-Currently solving in [`k7`](https://github.com/dougy147/k7), handcrafted programming language (unreleased version `master#4cc31a6`).
+Puzzles solved with [`k7`](https://github.com/dougy147/k7), handcrafted programming language.
 
 Target assembly code is provided for each problem, courtesy of the compiler.
 
@@ -14,4 +16,4 @@ Merry December!
 </p>
 -->
 
-<sup><a name="natural-idiocy">1</a>: All solutions originate from a biological process called thinking. In your face, Claude!</sup>
+<sup><a name="natural-idiocy">1</a>: All solutions originate from a biological process called _thinking_. In your face, Claude!</sup>
