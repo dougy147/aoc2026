@@ -1,0 +1,1417 @@
+#    +-------------------------------------------+ print item.y putln
+#    | * Advent Of Code 2026 *                   |
+#    | * Day 07 *                                |
+#    +-------------------------------------------+
+#    | * compiler version: k7 (master#4cc31a6) * |
+#    +-------------------------------------------+
+
+import "linux"
+import "ctypes"
+import "memory"
+import "io"
+
+# ----------------------------------------------------
+# Boiler stuff
+
+%define inc dup ! 1 + := %end
+%define dec dup ! 1 - := %end
+%define as_char (8)>     %end
+%define sizeof(char) 1   %end
+%define sizeof(int)  8   %end
+%define println print "\n" print %end
+%define putln   put   "\n" print %end
+
+func file_path_to_memory_pointer ( file_path char ptr )
+    var fd         int in
+    var file_stat stat in
+    alloc buffer  256 end
+
+    @fd file_path open_file :=
+    fd buffer get_fstat
+
+    if fd 0 < then "could not open file: " print file_path str_len file_path println 1 exit end
+
+    256 buffer @file_stat memcopy
+
+    file_stat.st_size # file size
+    #LINUX_mmap file_path file_stat.st_size PROT_READ MAP_PRIVATE fd 0 sys6 # ptr addr
+    LINUX_mmap file_path file_stat.st_size PROT_READ PROT_WRITE | MAP_PRIVATE fd 0 sys6 # allow writing to input, can be useful
+end
+
+func chomp_line ( s.len int , s.addr ptr )
+    var line.len int in @line.len 0 :=
+    while 
+        s.addr line.len + as_char '\n' != 
+        s.addr line.len + as_char   0  != and 
+    do
+        @line.len inc
+    done
+    line.len s.addr
+end
+
+func chomp_word ( s.len int , s.addr char ptr )
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+    done
+    word.len s.addr
+end
+
+func trim ( word.len int , word.addr char ptr )
+
+    var i int in @i 0 :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @word.addr inc
+        @i inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @i dec
+    done
+
+    word.len word.addr
+end
+
+func is_integer ( n.len int , n.addr char ptr )
+    while n.len 0 > do
+        @n.len dec
+        if 
+            '0' n.addr n.len + as_char <=
+            n.addr n.len + as_char '9' <= and not
+        then
+            false
+            return
+        end
+    done
+    true
+end
+
+func is_digit ( c char )
+    if '0' c <= c '9' <= and then true else false end
+end
+
+func trim_with_count ( word.len int , word.addr char ptr )
+    # NOTE: good trim that also returns trimmed size
+    var trimmed int in @trimmed 0 :=
+
+    var i int in @i 0 :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @word.addr inc
+        @i inc
+        @trimmed inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @i dec
+        @trimmed inc
+    done
+
+    trimmed word.len word.addr
+end
+
+func special_chomp_word ( s.len int , s.addr char ptr )
+    # NOTE: chomp common separators in AoC inputs
+    var chomped int in @chomped 0 :=
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char ','  != and
+        s.addr word.len + as_char ':'  != and
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+        @chomped inc
+    done
+    chomped word.len s.addr
+end
+
+func array_allocate ( nb_elems int , elem_size int )
+    LINUX_mmap 0 elem_size nb_elems * PROT_READ PROT_WRITE | MAP_PRIVATE MAP_ANONYMOUS | 0 1 - 0 sys6
+    if dup 0 < then "error allocating array" print 1 exit end
+end
+
+func array_deallocate ( array ptr , nb_elems int , elem_size int )
+    LINUX_munmap array nb_elems elem_size * sys2
+    if 0 < then "error deallocating array" print 1 exit end
+end
+
+func array_clone ( array ptr , nb_elems int , elem_size int )
+    var array.clone ptr in 
+        @array.clone nb_elems elem_size array_allocate :=
+
+    nb_elems elem_size * array array.clone memcopy
+    array.clone
+end
+
+func print_array ( array ptr , nb_elems int , elem_size int )
+    var i int in @i 0 :=
+    while i nb_elems < do
+        i elem_size * array + m> put " " print
+        @i inc
+    done
+    "\n-------------" println
+end
+
+enum # position
+    ABSOLUTE
+    RELATIVE
+    BETWEEN
+end
+
+enum # rule known or not
+    NO
+    YES
+end
+
+struct Rule
+    field name.len       int end
+    field name.addr char ptr end
+    field known          int end # is rule known?
+    field position_type  int end
+    field x int end # absolute
+    field y int end # absolute
+    field relative(x)    int end # relative to op1
+    field relative(y)    int end # relative to op1
+    field op1.len        int end
+    field op1.addr  char ptr end
+    field op2.len        int end
+    field op2.addr  char ptr end
+end
+
+%define MAX_Rule_COUNT 10000 %end
+%define sizeof(Rule)      96 %end
+var Rules[]       ptr in @Rules[] MAX_Rule_COUNT sizeof(Rule) array_allocate :=
+var Rules[].count int in @Rules[].count 0 :=
+
+# items for part2
+
+# contains a single item, and its coordinates if known
+struct Item
+    field name.len       int end
+    field name.addr char ptr end
+    field x              int end
+    field y              int end
+    field known          int end
+end
+%define sizeof(Item) 40 %end
+var Items[]       ptr in @Items[] MAX_Rule_COUNT sizeof(Item) array_allocate :=
+var Items[].count int in @Items[].count 0 :=
+
+func get_item_index ( n.len int , n.addr char ptr )
+    var item Item in
+    var i int in
+    @i 0 :=
+    while i Items[].count < do
+        sizeof(Item) i sizeof(Item) * Items[] + @item memcopy
+        if n.len n.addr item.name.len item.name.addr str_cmp then
+            i
+            return
+        end
+        @i inc
+    done
+    0 1 -
+end
+
+func add_to_items ( n.len0 int , n.addr0 char ptr )
+    # checking if already exists
+    var item Item in
+    var index int in
+
+    # we MUST hard copy !?
+    var n.len  int in @n.len  n.len0 :=
+    var n.addr ptr in @n.addr n.addr0 n.len0 sizeof(char) array_clone :=
+
+    @index n.len n.addr get_item_index :=
+
+    if index 0 < then
+        @item.name.len  n.len  :=
+        @item.name.addr n.addr :=
+        @item.x 999999 :=
+        @item.y 999999 :=
+        @item.known NO :=
+
+        sizeof(Item) @item Items[].count sizeof(Item) * Items[] + memcopy
+        @Items[].count inc
+    end
+
+end
+
+# useful for grids
+var INPUT_ROWS int in @INPUT_ROWS 0 :=
+var INPUT_COLS int in @INPUT_COLS 0 :=
+
+func parse_input ( input.len int , input.addr char ptr )
+
+    var line.addr char ptr in
+    var line.len int in
+    var word.addr char ptr in
+    var word.len int in
+
+    @INPUT_ROWS 0 :=
+
+    # process each line...
+    while input.len 0 > do
+        input.len input.addr chomp_line @line.addr =: @line.len =:
+        
+        if line.len 0 = then break end
+        
+        @input.addr input.addr line.len + 1 + :=
+        @input.len  input.len  line.len - :=
+
+        @INPUT_COLS 0 :=
+
+        var l Rule in
+        var got_name bool in @got_name false :=
+        var got_op1 bool in @got_op1 false :=
+        var got_op2 bool in @got_op2 false :=
+
+        # process each word...
+        while line.len 0 > do
+            
+            var chomped int in @chomped 0 :=
+
+            %define get_next_word
+                @chomped 0 := # trim_count
+
+                line.len line.addr trim    @line.addr =: @line.len =: # trim without count
+                #line.len line.addr trim_with_count    @line.addr =: @line.len =: @chomped =:
+                line.len line.addr special_chomp_word @word.addr =: @word.len =:
+
+                @line.addr line.addr word.len + 1 + chomped + :=
+                @line.len  line.len  word.len - chomped - :=
+            %end
+
+            %define print_word "<" print word.len word.addr print ">\n" print %end
+
+            get_next_word
+            
+            if word.len word.addr "is" str_cmp then
+                # do nothing
+            
+            elif word.len word.addr "at" str_cmp then
+                @l.position_type ABSOLUTE :=
+                @l.known YES :=
+                # we expect two coordinates
+                get_next_word
+                @l.x word.len word.addr str_to_int :=
+
+                get_next_word
+                @l.y word.len word.addr str_to_int :=
+
+            elif word.len word.addr "from" str_cmp then
+                @l.position_type RELATIVE :=
+                @l.known NO :=
+                get_next_word
+                @l.op1.len  word.len  :=
+                @l.op1.addr word.addr :=
+
+                l.op1.len l.op1.addr add_to_items
+            
+            elif word.len word.addr "between" str_cmp then
+                @l.position_type BETWEEN :=
+                @l.known NO :=
+                get_next_word
+                @l.op1.len  word.len  :=
+                @l.op1.addr word.addr :=
+                
+                l.op1.len l.op1.addr add_to_items
+
+                get_next_word # "and"
+
+                get_next_word
+                @l.op2.len  word.len  :=
+                @l.op2.addr word.addr :=
+                
+                l.op2.len l.op2.addr add_to_items
+                
+            elif word.addr as_char '+' = then
+                # relative type
+                if got_op1 not then
+                    @l.relative(x) word.len 1 - word.addr 1 + str_to_int :=
+                    @got_op1 true :=
+                else
+                    @l.relative(y) word.len 1 - word.addr 1 + str_to_int :=
+                end
+
+            elif word.addr as_char '-' = then
+                # relative type
+                if got_op1 not then
+                    @l.relative(x) 0 word.len 1 - word.addr 1 + str_to_int - :=
+                    @got_op1 true :=
+                else
+                    @l.relative(y) 0 word.len 1 - word.addr 1 + str_to_int - :=
+                end
+
+            else
+                if got_name not then
+                    @l.name.len word.len :=
+                    @l.name.addr word.addr :=
+                    @got_name true :=
+                
+                    l.name.len l.name.addr add_to_items
+                end
+            end
+
+            @INPUT_COLS inc
+        done
+
+        sizeof(Rule) @l Rules[].count sizeof(Rule) * Rules[] + memcopy
+        @Rules[].count inc
+
+        @INPUT_ROWS inc
+
+    done
+
+    if Rules[].count MAX_Rule_COUNT > then
+        "too much stuff in Rule" println
+        1 exit
+    end
+
+end
+
+func slurp_input_file ( file_path.len int , file_path.addr char ptr )
+    file_path.addr file_path_to_memory_pointer
+    parse_input
+end
+
+# ----------------------------------------------------
+
+"../inputs/07.txt"
+#"../inputs/sample-07.txt"
+slurp_input_file
+
+var part1_res int in
+var part2_res int in
+
+# ----------------------------------------------------
+
+func get_rule_index_from_name ( name.len int , name.addr char ptr , array[] ptr , array[].count int )
+    var l Rule in
+    var i int in
+    @i 0 :=
+    while i array[].count < do
+        sizeof(Rule) i sizeof(Rule) * Rules[] + @l memcopy
+        if l.name.len l.name.addr name.len name.addr str_cmp then
+            i return
+        end
+        @i inc
+    done
+    "oops, could not find " print name.len name.addr println
+    0 1 - 
+end
+
+func compute_rule ( name.len int , name.addr char ptr )
+    # returns x y
+    var l Rule in
+    var index int in
+    @index name.len name.addr Rules[] Rules[].count get_rule_index_from_name :=
+    sizeof(Rule) index sizeof(Rule) * Rules[] + @l memcopy
+
+    if l.known NO = then
+        if l.position_type RELATIVE = then
+
+            l.op1.len l.op1.addr compute_rule   
+                l.relative(y) + @l.y =:
+                l.relative(x) + @l.x =:
+            
+        elif l.position_type BETWEEN = then
+            
+            var a.x int in
+            var a.y int in
+            var b.x int in
+            var b.y int in
+            
+            l.op1.len l.op1.addr compute_rule
+                @a.y =:
+                @a.x =:
+
+            l.op2.len l.op2.addr compute_rule
+                @b.y =:
+                @b.x =:
+
+            var min_x int in
+            var max_x int in
+            var min_y int in
+            var max_y int in
+
+            if a.x b.x < then
+                @min_x a.x :=
+                @max_x b.x :=
+            elif a.x b.x > then
+                @max_x a.x :=
+                @min_x b.x :=
+            else
+                @min_x a.x := # same
+                @max_x a.x := # same
+            end
+            
+            if a.y b.y < then
+                @min_y a.y :=
+                @max_y b.y :=
+            elif a.y b.y > then
+                @max_y a.y :=
+                @min_y b.y :=
+            else
+                @min_y a.y := # same
+                @max_y a.y := # same
+            end
+
+            @l.x min_x max_x min_x - 2 / + :=
+            @l.y min_y max_y min_y - 2 / + :=
+
+        else
+            "ohoh" println
+            1 exit
+        end
+    end
+    @l.position_type ABSOLUTE :=
+    @l.known YES :=
+    
+    sizeof(Rule) @l index sizeof(Rule) * Rules[] + memcopy
+
+    l.x l.y
+end
+
+func part1
+    "SHOVEL" compute_rule
+    "Part 1: " print swap put "," print putln
+end
+
+##============================
+
+func substitute ( a.name.len0 int , a.name.addr0 char ptr , b.name.len0 int , b.name.addr0 char ptr )
+    # Given two strings, for each rule (name,operands), replace "b" by "a"
+    
+    # ---------------------------
+    # update: if replaced label had known coordinates, put them in the replacer!
+    var a.item.index int in
+    var b.item.index int in
+    var a Item in
+    var b Item in
+
+    # we MUST hard copy !?
+    var a.name.len  int in @a.name.len a.name.len0 :=
+    var a.name.addr ptr in @a.name.addr a.name.addr0 a.name.len0 sizeof(char) array_clone :=
+    var b.name.len  int in @b.name.len b.name.len0 :=
+    var b.name.addr ptr in @b.name.addr b.name.addr0 b.name.len0 sizeof(char) array_clone :=
+
+    @b.item.index b.name.len b.name.addr get_item_index :=
+    sizeof(Item) b.item.index sizeof(Item) * Items[] + @b memcopy
+
+    if b.known YES = then
+        @a.item.index a.name.len a.name.addr get_item_index :=
+        sizeof(Item) a.item.index sizeof(Item) * Items[] + @a memcopy
+        @a.known YES :=
+        @a.x b.x :=
+        @a.y b.y :=
+        sizeof(Item) @a a.item.index sizeof(Item) * Items[] + memcopy
+    end
+    # ---------------------------
+
+    var l Rule in
+    var i int in
+    @i 0 :=
+    while i Rules[].count < do
+        sizeof(Rule) i sizeof(Rule) * Rules[] + @l memcopy
+
+        if l.name.len l.name.addr b.name.len b.name.addr str_cmp then
+            @l.name.len  a.name.len  :=
+            @l.name.addr a.name.addr :=
+        end
+        
+        if l.op1.len l.op1.addr b.name.len b.name.addr str_cmp then
+            @l.op1.len  a.name.len  :=
+            @l.op1.addr a.name.addr :=
+        end
+        
+        if l.op2.len l.op2.addr b.name.len b.name.addr str_cmp then
+            @l.op2.len  a.name.len  :=
+            @l.op2.addr a.name.addr :=
+        end
+
+        sizeof(Rule) @l i sizeof(Rule) * Rules[] + memcopy
+
+        @i inc
+    done
+end
+
+func drop_rule ( index int )
+    # Given an index for a rule, put it at the end and decrease count
+    var r0 Rule in
+    var r1 Rule in
+
+    sizeof(Rule) index                 sizeof(Rule) * Rules[] + @r0                                                    memcopy
+    sizeof(Rule) Rules[].count 1 - sizeof(Rule) * Rules[] + @r1                                                    memcopy
+    sizeof(Rule) @r0                                                    Rules[].count 1 - sizeof(Rule) * Rules[] + memcopy
+    sizeof(Rule) @r1                                                    index sizeof(Rule) * Rules[] +                 memcopy
+    @Rules[].count dec
+end
+
+func update_coordinates ( n.len int , n.addr char ptr , x int , y int )
+    var item Item in
+    var index int in
+    @index n.len n.addr get_item_index :=
+    if index 0 < then
+        "eh" println
+        1 exit
+    else
+        sizeof(Item) index sizeof(Item) * Items[] + @item memcopy
+        @item.x x :=
+        @item.y y :=
+        @item.known YES :=
+        sizeof(Item) @item index sizeof(Item) * Items[] + memcopy
+        #item.name.len item.name.addr print " becomes known => x:" print item.x put ",y:" print item.y putln
+        if item.name.len item.name.addr "X" str_cmp then
+            "Part 2: " print item.name.len item.name.addr get_coordinates swap put "," print putln
+            0 exit
+        end
+    end
+end
+
+func has_coordinates ( n.len int , n.addr char ptr )
+    var item Item in
+    var index int in
+    @index n.len n.addr get_item_index :=
+    if index 0 < then
+        "ohohoh" println
+        1 exit
+    else
+        sizeof(Item) index sizeof(Item) * Items[] + @item memcopy
+        if item.known YES = then
+            true return
+        else
+            false return
+        end
+    end
+end
+
+func get_coordinates ( n.len int , n.addr char ptr )
+    var item Item in
+    var index int in
+    @index n.len n.addr get_item_index :=
+    if index 0 < then
+        "ohohoh" println
+        1 exit
+    else
+        sizeof(Item) index sizeof(Item) * Items[] + @item memcopy
+        if item.known YES = then
+            item.x item.y
+            return
+        else
+            "ohohoh no coordinates" println
+            1 exit
+        end
+    end
+end
+
+func add_rule ( rule Rule ptr )
+    var r0 Rule in
+    var r1 Rule in
+
+    sizeof(Rule) rule @r0 memcopy
+
+    var exists bool in @exists false :=
+
+    # avoid adding tautology:  A is 0,0 from A
+    if r0.position_type RELATIVE = r0.name.len r0.name.addr r0.op1.len r0.op1.addr str_cmp and then
+        false
+        return
+    end
+
+    var i int in
+    @i 0 :=
+    while i Rules[].count < do
+        sizeof(Rule) i sizeof(Rule) * Rules[] + @r1 memcopy
+
+        if r1.position_type r0.position_type = then
+
+            if r0.position_type RELATIVE = then
+                
+                if 
+                    r0.name.len r0.name.addr r1.name.len r1.name.addr str_cmp
+                    r0.relative(x) r1.relative(x) = and
+                    r0.relative(y) r1.relative(y) = and
+                    r0.op1.len r0.op1.addr r1.op1.len r1.op1.addr str_cmp and
+                then
+                    @exists true :=
+                    break
+                end
+
+            elif r0.position_type BETWEEN = then
+                
+                if 
+                    r0.name.len r0.name.addr r1.name.len r1.name.addr str_cmp
+
+                    r0.op1.len r0.op1.addr r1.op1.len r1.op1.addr str_cmp
+                    r0.op2.len r0.op2.addr r1.op2.len r1.op2.addr str_cmp and
+                    
+                    r0.op1.len r0.op1.addr r1.op2.len r1.op2.addr str_cmp
+                    r0.op2.len r0.op2.addr r1.op1.len r1.op1.addr str_cmp and or and
+                then
+                    @exists true :=
+                    break
+                end
+
+            end
+
+        end
+
+        @i inc
+    done
+
+    if exists not then
+
+        #"adding rule! ---> " print
+        #if r0.position_type ABSOLUTE = then
+        #    r0.name.len r0.name.addr print " is at " print r0.x put "," print r0.y putln
+        #elif r0.position_type RELATIVE = then
+        #    r0.name.len r0.name.addr print " is " print 
+        #    if r0.relative(x) 0 > then "+" print end r0.relative(x) put "," print
+        #    if r0.relative(y) 0 > then "+" print end r0.relative(y) put " from " print r0.op1.len r0.op1.addr println
+        #elif r0.position_type BETWEEN = then
+        #    r0.name.len r0.name.addr print " is between " print
+        #    r0.op1.len r0.op1.addr print " and " print
+        #    r0.op2.len r0.op2.addr println
+        #end
+
+        sizeof(Rule) @r0 sizeof(Rule) Rules[].count * Rules[] + memcopy
+        @Rules[].count inc
+
+        true
+    else
+        false
+    end
+
+end
+        
+func pair_rewrites
+
+    var rewrote bool in @rewrote false :=
+
+    var newl Rule in # <= we will store this
+
+    var r0 Rule in
+    var r1 Rule in
+
+    var i int in
+    var j int in
+    @i 0 :=
+
+    while i Rules[].count 1 - < do
+        sizeof(Rule) i sizeof(Rule) * Rules[] + @r0 memcopy
+
+        @j i 1 + :=
+        while j Rules[].count < do
+
+            sizeof(Rule) j sizeof(Rule) * Rules[] + @r1 memcopy
+            
+            # BETWEENS
+            if 
+                r0.position_type BETWEEN =
+                r1.position_type BETWEEN = and
+            then
+               
+                # BPF is between ...
+                # BPF is between ...
+                # if names are equals
+                if r0.name.len r0.name.addr r1.name.len r1.name.addr str_cmp then
+                   
+                    # if operands 1 are equals
+                    #   BPF is between A and NPCM
+                    #   BPF is between A and B
+                    if r0.op1.len r0.op1.addr r1.op1.len r1.op1.addr str_cmp then
+
+                        # NOTE: no new rule to inject
+                        # r0.op2 == r1.op2
+                        r0.op2.len r0.op2.addr r1.op2.len r1.op2.addr substitute
+                        i drop_rule # drop the duplicate
+
+                        @rewrote true :=
+                        break
+
+                    end
+            
+                    # if operands 2 are equals
+                    #   BPF is between A and B
+                    #   BPF is between C and B
+                    if r0.op2.len r0.op2.addr r1.op2.len r1.op2.addr str_cmp then
+
+                        # NOTE: no new rule to inject
+                        # r0.op1 == r1.op1
+                        r0.op1.len r0.op1.addr r1.op1.len r1.op1.addr substitute
+                        i drop_rule # drop the duplicate
+
+                        @rewrote true :=
+                        break
+
+                    end
+                    
+                    # if a.op1 == a.op2
+                    # BPF is between A and NPCM
+                    # BPF is between MPDSPD and A
+                    if r0.op1.len r0.op1.addr r1.op2.len r1.op2.addr str_cmp then
+
+                        # NOTE: no new rule to inject
+                        # r0.op2 == r1.op1
+                        r0.op2.len r0.op2.addr r1.op1.len r1.op1.addr substitute
+                        i drop_rule # drop the duplicate
+
+                        @rewrote true :=
+                        break
+
+                    end
+                    
+                    # if a.op2 == a.op1
+                    # BPF is between X and A
+                    # BPF is between A and Y
+                    if r0.op2.len r0.op2.addr r1.op1.len r1.op1.addr str_cmp then
+
+                        # NOTE: no new rule to inject
+                        # r0.op1 == r1.op2
+                        r0.op1.len r0.op1.addr r1.op2.len r1.op2.addr substitute
+                        i drop_rule # drop the duplicate
+
+                        @rewrote true :=
+                        break
+
+                    end
+
+                # A is between ...
+                # B is between ...
+                # if names are different...
+                else
+                    # A is between X and C   or   A is between C and X
+                    # B is between X and C        B is between X and C
+                    if 
+                        r0.op1.len r0.op1.addr r1.op1.len r1.op1.addr str_cmp
+                        r0.op2.len r0.op2.addr r1.op2.len r1.op2.addr str_cmp and
+                        r0.op1.len r0.op1.addr r1.op2.len r1.op2.addr str_cmp
+                        r0.op2.len r0.op2.addr r1.op1.len r1.op1.addr str_cmp and or
+                    then
+                        # NOTE: no new rule to inject
+                        # r0.name == r1.name
+                        r0.name.len r0.name.addr r1.name.len r1.name.addr substitute
+                        i drop_rule # drop the duplicate
+
+                        @rewrote true :=
+                        break
+
+                    end
+                end
+            end # BETWEENS
+
+
+            # RELATIVES
+            if 
+                r0.position_type RELATIVE =
+                r1.position_type RELATIVE = and
+            then
+
+                # BPF is x,y from ...
+                # BPF is x,y from ...
+                # if names are equals
+                if r0.name.len r0.name.addr r1.name.len r1.name.addr str_cmp then
+
+                    #   BFMQ is +194,-60 from PDWQWG
+                    #   BFMQ is +194,-60 from TQBGDG
+                    if
+                        r0.relative(x) r1.relative(x) =
+                        r0.relative(y) r1.relative(y) = and
+                        #r0.op1.len r0.op1.addr r1.op1.len r1.op1.addr str_cmp not and # <- security check
+                    then
+                        # NOTE: no new rule to inject
+                        # r0.op1 == r1.op1
+                        r0.op1.len r0.op1.addr r1.op1.len r1.op1.addr substitute
+                        i drop_rule # drop the duplicate
+
+                        @rewrote true :=
+                        break
+                    end
+
+                # A is x,y from ...
+                # B is x,y from ...
+                # if names are different...
+                else
+                    
+                    #   A is +194,-60 from C
+                    #   B is +194,-60 from C
+                    if
+                        r0.relative(x) r1.relative(x) =
+                        r0.relative(y) r1.relative(y) = and
+                        r0.op1.len r0.op1.addr r1.op1.len r1.op1.addr str_cmp and
+                    then
+                        # NOTE: no new rule to inject
+                        # r0.name == r1.name
+                        r0.name.len r0.name.addr r1.name.len r1.name.addr substitute
+                        i drop_rule # drop the duplicate
+
+                        @rewrote true :=
+                        break
+                    end
+                    
+                    #   A is +x,+y from B
+                    #   C is -x,-y from A
+                    if
+                        r0.relative(x) 0 r1.relative(x) - =
+                        r0.relative(y) 0 r1.relative(y) - = and
+                        r0.name.len r0.name.addr r1.op1.len r1.op1.addr str_cmp and
+                    then
+                        # NOTE: no new rule to inject
+                        # r0.name == r1.name
+                        r0.op1.len r0.op1.addr r1.name.len r1.name.addr substitute
+                        i drop_rule # drop the duplicate
+
+                        @rewrote true :=
+                        break
+                    end
+                    
+                    #   C is -x,-y from A
+                    #   A is +x,+y from B
+                    if
+                        r0.relative(x) 0 r1.relative(x) - =
+                        r0.relative(y) 0 r1.relative(y) - = and
+                        r0.op1.len r0.op1.addr r1.name.len r1.name.addr str_cmp and
+                    then
+                        # NOTE: no new rule to inject
+                        # r0.name == r1.name
+                        r0.name.len r0.name.addr r1.op1.len r1.op1.addr substitute
+                        i drop_rule # drop the duplicate
+
+                        @rewrote true :=
+                        break
+                    end
+                    
+                    #   B is +x,+y from A
+                    #   A is -x,-y from C
+                    # ...
+
+                end
+
+            end # RELATIVE
+
+            # -----------------------------
+            # 2. Rewrites
+            #    NOTE: this is risky business
+            # -----------------------------
+            # RELATIVES
+            if 
+                r0.position_type RELATIVE =
+                r1.position_type RELATIVE = and
+            then
+
+                # A is x0,y0 from ...
+                # A is x1,y1 from ...
+                # if names are equals
+                if r0.name.len r0.name.addr r1.name.len r1.name.addr str_cmp then
+
+                    #   X is +194,-60 from B
+                    #   X is +222,+88 from C
+                    if
+                        r0.relative(x) r1.relative(x) !=
+                        r0.relative(y) r1.relative(y) != and
+                    then
+                        # WARNING: new rule to inject here!
+                        # B is (B from X + X from C) from C
+                        # C is (C from X + X from B) from B
+
+                        # B is (B from X + X from C) from C
+                        @newl.name.len      r0.op1.len  :=
+                        @newl.name.addr     r0.op1.addr :=
+                        @newl.position_type RELATIVE    :=
+                        @newl.relative(x)   0 r0.relative(x) - r1.relative(x) + :=
+                        @newl.relative(y)   0 r0.relative(y) - r1.relative(y) + :=
+                        @newl.op1.len       r1.op1.len  :=
+                        @newl.op1.addr      r1.op1.addr :=
+
+                        #TODO: copy new rule if not already there!
+                        @rewrote @newl add_rule :=
+                        
+                        # C is (C from X + X from B) from B
+                        @newl.name.len      r1.op1.len  :=
+                        @newl.name.addr     r1.op1.addr :=
+                        @newl.position_type RELATIVE    :=
+                        @newl.relative(x)   0 r1.relative(x) - r0.relative(x) + :=
+                        @newl.relative(y)   0 r1.relative(y) - r0.relative(y) + :=
+                        @newl.op1.len       r0.op1.len  :=
+                        @newl.op1.addr      r0.op1.addr :=
+
+                        #TODO: copy new rule if not already there!
+                        @rewrote @newl add_rule :=
+                        
+                        if rewrote then
+                            break
+                        end
+
+                    end
+
+                # A is x,y from ...
+                # B is x,y from ...
+                # if names are different...
+                else
+                   
+                    #   A is x0,y0 from C
+                    #   B is x1,y1 from C
+                    if
+                        r0.op1.len r0.op1.addr r1.op1.len r1.op1.addr str_cmp
+                    then
+                        # WARNING: new rule to inject here!
+
+                        # A is (A from C + C from B) from B
+                        @newl.name.len      r0.name.len  :=
+                        @newl.name.addr     r0.name.addr :=
+                        @newl.position_type RELATIVE    :=
+                        @newl.relative(x)   r0.relative(x) 0 r1.relative(x) - + :=
+                        @newl.relative(y)   r0.relative(y) 0 r1.relative(y) - + :=
+                        @newl.op1.len       r1.name.len  :=
+                        @newl.op1.addr      r1.name.addr :=
+
+                        #TODO: copy new rule if not already there!
+                        @rewrote @newl add_rule :=
+                        
+                        if rewrote then
+                            break
+                        end
+
+                    end
+                    
+                    #   A is x1,y1 from B
+                    #   C is x0,y0 from A
+                    if
+                        r0.name.len r0.name.addr r1.op1.len r1.op1.addr str_cmp
+                    then
+                        # WARNING: new rule to inject here!
+
+                        # B is (B from A + A from C) from C
+                        @newl.name.len      r0.op1.len  :=
+                        @newl.name.addr     r0.op1.addr :=
+                        @newl.position_type RELATIVE    :=
+                        @newl.relative(x)   0 r0.relative(x) - 0 r1.relative(x) - + :=
+                        @newl.relative(y)   0 r0.relative(y) - 0 r1.relative(y) - + :=
+                        @newl.op1.len       r1.name.len  :=
+                        @newl.op1.addr      r1.name.addr :=
+
+                        #TODO: copy new rule if not already there!
+                        @rewrote @newl add_rule :=
+                        
+                        if rewrote then
+                            break
+                        end
+
+                    end
+                    
+                    #   C is x0,y0 from A
+                    #   A is x1,y1 from B
+                    if
+                        r0.op1.len r0.op1.addr r1.name.len r1.name.addr str_cmp
+                    then
+                        # WARNING: new rule to inject here!
+
+                        # B is (B from A + A from C) from C
+                        @newl.name.len      r1.op1.len  :=
+                        @newl.name.addr     r1.op1.addr :=
+                        @newl.position_type RELATIVE    :=
+                        @newl.relative(x)   0 r1.relative(x) - 0 r0.relative(x) - + :=
+                        @newl.relative(y)   0 r1.relative(y) - 0 r0.relative(y) - + :=
+                        @newl.op1.len       r0.name.len  :=
+                        @newl.op1.addr      r0.name.addr :=
+
+                        @rewrote @newl add_rule :=
+                        
+                        if rewrote then
+                            break
+                        end
+
+                    end
+
+                end
+
+            end # RELATIVE
+
+            @j inc
+        done
+
+        @i inc
+    done
+
+    if rewrote then
+        pair_rewrites
+    else
+        false
+    end
+
+end
+
+func single_rewrites
+
+    var rewrote bool in @rewrote false :=
+
+    var r0   Rule in
+    var newl Rule in
+
+    var i int in
+    @i 0 :=
+    while i Rules[].count < do
+
+        sizeof(Rule) i sizeof(Rule) * Rules[] + @r0 memcopy
+
+        if r0.position_type RELATIVE = then
+
+            sizeof(Rule) @r0 @newl memcopy
+            # B is ... from C ---> C is ... from B
+            @newl.name.len      r0.op1.len  :=
+            @newl.name.addr     r0.op1.addr :=
+            @newl.position_type RELATIVE    :=
+            @newl.relative(x)   0 r0.relative(x) - :=
+            @newl.relative(y)   0 r0.relative(y) - :=
+            @newl.op1.len       r0.name.len  :=
+            @newl.op1.addr      r0.name.addr :=
+
+            if @newl add_rule then
+                @rewrote true :=
+                break
+            end
+        end
+        @i inc
+    done
+
+    if rewrote then
+        single_rewrites
+    else
+        false
+    end
+end
+
+func solve
+
+    var solved_something bool in @solved_something false :=
+
+    var r0 Rule in
+    var i int in
+    @i 0 :=
+    while i Rules[].count < do
+        sizeof(Rule) i sizeof(Rule) * Rules[] + @r0 memcopy
+
+        ## 0. Solve
+        # ABSOLUTE
+        if 
+            r0.position_type ABSOLUTE =
+            r0.name.len r0.name.addr has_coordinates not and
+        then
+            r0.name.len r0.name.addr r0.x r0.y update_coordinates
+
+            @solved_something true :=
+            break
+        end # ABSOLUTE
+        
+        # BETWEEN
+        if 
+            r0.position_type BETWEEN =
+        then
+            var a bool in @a r0.name.len r0.name.addr has_coordinates :=
+            var b bool in @b r0.op1.len  r0.op1.addr  has_coordinates :=
+            var c bool in @c r0.op2.len  r0.op2.addr  has_coordinates :=
+
+            var a.x int in var a.y int in
+            var b.x int in var b.y int in
+            var c.x int in var c.y int in
+
+            var new.x int in var new.y int in
+
+            # BJH is between NSMNQ and GW
+            # has_coordinates BJH,NSMNQ,GW -> false,true,true
+            if 
+                a not
+                b     and 
+                c     and
+            then
+                r0.op1.len  r0.op1.addr get_coordinates
+                    @b.y =:
+                    @b.x =:
+                
+                r0.op2.len  r0.op2.addr get_coordinates
+                    @c.y =:
+                    @c.x =:
+
+                # min + ((max  - min) / 2)
+                @new.x b.x c.x min b.x c.x max b.x c.x min - 2 / + :=
+                @new.y b.y c.y min b.y c.y max b.y c.y min - 2 / + :=
+
+                r0.name.len r0.name.addr new.x new.y update_coordinates
+
+                @solved_something true :=
+                break
+
+            # has_coordinates BJH,NSMNQ,GW -> true,false,true
+            elif 
+                a 
+                b not and 
+                c     and
+            then
+                r0.name.len  r0.name.addr get_coordinates
+                    @a.y =:
+                    @a.x =:
+                
+                r0.op2.len  r0.op2.addr get_coordinates
+                    @c.y =:
+                    @c.x =:
+
+                # middle - ( extremity - middle )
+                # a - ( c - a )
+                @new.x a.x c.x a.x - - :=
+                @new.y a.y c.y a.y - - :=
+
+                r0.op1.len r0.op1.addr new.x new.y update_coordinates
+
+                @solved_something true :=
+                break
+
+            # has_coordinates BJH,NSMNQ,GW -> true,true,false
+            elif 
+                a 
+                b     and 
+                c not and
+            then
+                r0.name.len  r0.name.addr get_coordinates
+                    @a.y =:
+                    @a.x =:
+                
+                r0.op1.len  r0.op1.addr get_coordinates
+                    @b.y =:
+                    @b.x =:
+
+                # middle - ( extremity - middle )
+                # a - ( b - a )
+                @new.x a.x b.x a.x - - :=
+                @new.y a.y b.y a.y - - :=
+                
+                r0.op2.len r0.op2.addr new.x new.y update_coordinates
+
+                @solved_something true :=
+                break
+
+            end
+        end # BETWEEN
+
+
+        # RELATIVE
+        if 
+            r0.position_type RELATIVE =
+        then
+            # P is +37,-77 from Q
+            var p bool in @p r0.name.len r0.name.addr has_coordinates :=
+            var q bool in @q r0.op1.len  r0.op1.addr  has_coordinates :=
+
+            var p.x int in var p.y int in
+            var q.x int in var q.y int in
+            # has_coordinates P,Q -> true,false
+            if 
+                p 
+                q not and 
+            then
+                r0.name.len  r0.name.addr get_coordinates
+                    @p.y =:
+                    @p.x =:
+
+                r0.op1.len r0.op1.addr p.x r0.relative(x) - p.y r0.relative(y) - update_coordinates
+
+                @solved_something true :=
+                break
+            
+            # has_coordinates P,Q -> false,true
+            elif 
+                p not
+                q     and 
+            then
+                r0.op1.len  r0.op1.addr get_coordinates
+                    @q.y =:
+                    @q.x =:
+
+                r0.name.len r0.name.addr q.x r0.relative(x) + q.y r0.relative(y) + update_coordinates
+
+                @solved_something true :=
+                break
+            end
+
+        end # RELATIVE
+
+        @i inc
+    done
+
+    if solved_something then
+        solve
+    else
+        false
+    end
+end
+
+func complex_rewrites
+
+    var rewrote bool in @rewrote false :=
+
+    var l Rule in
+
+    var i int in
+    @i 0 :=
+
+    while i Rules[].count < do
+        
+        sizeof(Rule) i sizeof(Rule) * Rules[] + @l memcopy
+
+        #  S is between ...
+        if l.position_type BETWEEN = then
+
+            var S bool in @S l.name.len l.name.addr has_coordinates :=
+            var A bool in @A l.op1.len  l.op1.addr  has_coordinates :=
+            var B bool in @B l.op2.len  l.op2.addr  has_coordinates :=
+
+            var new.x int in var new.y int in
+
+            # has_coordinates S,A,B -> false,false,false
+            if 
+                S not
+                A not and 
+                B not and
+            then
+
+                # for all C relative to A
+                # for all D relative to B
+                # if C,D are extremities of a point E between them
+                # if E is known, then we know S !
+
+                var C Rule in
+                var D Rule in
+
+                var j int in
+                var k int in
+
+                @j 0 :=
+                while j Rules[].count < do
+                    
+                    if i j = then @j inc continue end
+
+                    sizeof(Rule) j sizeof(Rule) * Rules[] + @C memcopy
+
+                    if C.position_type RELATIVE != then @j inc continue end
+
+                    if C.name.len C.name.addr l.op1.len l.op1.addr str_cmp not then
+                        @j inc continue
+                    end
+                    
+                    @k 0 :=
+                    while k Rules[].count < do
+
+                        if i k = j k = or then @k inc continue end
+
+                        sizeof(Rule) k sizeof(Rule) * Rules[] + @D memcopy
+
+                        if D.position_type RELATIVE != then @k inc continue end
+
+                        if D.name.len D.name.addr l.op2.len l.op2.addr str_cmp not then
+                            @k inc continue
+                        end
+
+                        # We are now looking for a point E between C and D
+
+                        var E Rule in
+
+                        var h int in
+                        @h 0 :=
+                        while h Rules[].count < do
+
+                            if i h = j h = or k h = or then @h inc continue end
+
+                            sizeof(Rule) h sizeof(Rule) * Rules[] + @E memcopy
+                            
+                            if E.position_type BETWEEN != then @h inc continue end
+             
+                            if 
+                                C.op1.len C.op1.addr E.op1.len E.op1.addr str_cmp 
+                                D.op1.len D.op1.addr E.op2.len E.op2.addr str_cmp and
+                                C.op1.len C.op1.addr E.op2.len E.op2.addr str_cmp 
+                                D.op1.len D.op1.addr E.op1.len E.op1.addr str_cmp and
+                                or
+                            then
+                                #    A -- C        A -- D
+                                #    |    |        |    |
+                                #    S    E   or   S    E
+                                #    |    |        |    |
+                                #    B -- D        B -- C
+
+                                if E.name.len E.name.addr has_coordinates then
+                                    # we can deduce S !
+                                    # Sx = Ex + [(Cx + Dx) / 2]
+                                    # Sy = Ey + [(Cy + Dy) / 2]
+                                    E.name.len E.name.addr get_coordinates
+                                        @E.y =:
+                                        @E.x =:
+
+                                    @new.x E.x C.relative(x) D.relative(x) + 2 / + :=
+                                    @new.y E.y C.relative(y) D.relative(y) + 2 / + :=
+
+                                    l.name.len l.name.addr new.x new.y update_coordinates
+
+                                    @rewrote true :=
+
+                                else
+                                    # TODO? we have a relative link between S and E...
+                                end
+
+                            end
+                            
+                            @h inc
+                        done
+
+                        @k inc
+                    done
+                    
+                    @j inc
+                done
+
+            end
+            
+        end
+
+        @i inc
+    done
+
+    if rewrote then
+        complex_rewrites
+    else
+        false
+    end
+
+end
+
+func quantum_solve
+    
+    var i int in
+    @i 0 :=
+
+    while true do
+        single_rewrites
+        pair_rewrites
+        complex_rewrites
+        solve
+        or or or
+    done
+
+end
+
+func part2
+    quantum_solve
+    "Need more qubits :-(" println
+end
+
+part1
+part2
