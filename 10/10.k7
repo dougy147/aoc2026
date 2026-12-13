@@ -1,0 +1,1170 @@
+#    +-------------------------------------------+
+#    | * Advent Of Code 2026 *                   |
+#    | * Day 10 *                                |
+#    +-------------------------------------------+
+#    | * compiler version: k7 (master#4cc31a6) * |
+#    +-------------------------------------------+
+
+import "linux"
+import "ctypes"
+import "memory"
+import "io"
+
+# ----------------------------------------------------
+# Boiler stuff
+
+%define inc dup ! 1 + := %end
+%define dec dup ! 1 - := %end
+%define as_char (8)>     %end
+%define sizeof(char) 1   %end
+%define sizeof(int)  8   %end
+%define println print "\n" print %end
+%define putln   put   "\n" print %end
+
+func file_path_to_memory_pointer ( file_path char ptr )
+    var fd         int in
+    var file_stat stat in
+    alloc buffer  256 end
+
+    @fd file_path open_file :=
+    fd buffer get_fstat
+
+    if fd 0 < then "could not open file: " print file_path str_len file_path println 1 exit end
+
+    256 buffer @file_stat memcopy
+
+    file_stat.st_size # file size
+    #LINUX_mmap file_path file_stat.st_size PROT_READ MAP_PRIVATE fd 0 sys6 # ptr addr
+    LINUX_mmap file_path file_stat.st_size PROT_READ PROT_WRITE | MAP_PRIVATE fd 0 sys6 # allow writing to input, can be useful
+end
+
+func chomp_line ( s.len int , s.addr ptr )
+    var line.len int in @line.len 0 :=
+    while 
+        s.addr line.len + as_char '\n' != 
+        s.addr line.len + as_char   0  != and 
+    do
+        @line.len inc
+    done
+    line.len s.addr
+end
+
+func chomp_word ( s.len int , s.addr char ptr )
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+    done
+    word.len s.addr
+end
+
+func trim ( word.len int , word.addr char ptr )
+
+    var i int in @i 0 :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @word.addr inc
+        @i inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @i dec
+    done
+
+    word.len word.addr
+end
+
+func is_integer ( n.len int , n.addr char ptr )
+    while n.len 0 > do
+        @n.len dec
+        if 
+            '0' n.addr n.len + as_char <=
+            n.addr n.len + as_char '9' <= and not
+        then
+            false
+            return
+        end
+    done
+    true
+end
+
+func is_digit ( c char )
+    if '0' c <= c '9' <= and then true else false end
+end
+
+func trim_with_count ( word.len int , word.addr char ptr )
+    # NOTE: good trim that also returns trimmed size
+    var trimmed int in @trimmed 0 :=
+
+    var i int in @i 0 :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @word.addr inc
+        @i inc
+        @trimmed inc
+    done
+    
+    var i int in @i word.len 1 - :=
+    while word.addr i + as_char ' ' = word.addr i + as_char '\n' = or word.len 0 > and do
+        @word.len dec
+        @i dec
+        @trimmed inc
+    done
+
+    trimmed word.len word.addr
+end
+
+func special_chomp_word ( s.len int , s.addr char ptr )
+    # NOTE: chomp common separators in AoC inputs
+    var chomped int in @chomped 0 :=
+    var word.len int in @word.len 0 :=
+    while 
+        s.addr word.len + as_char ' '  != 
+        s.addr word.len + as_char ','  != and
+        s.addr word.len + as_char ':'  != and
+        s.addr word.len + as_char '\n' != and
+        s.addr word.len + as_char   0  != and 
+    do
+        @word.len inc
+        @chomped inc
+    done
+    chomped word.len s.addr
+end
+
+func array_allocate ( nb_elems int , elem_size int )
+    LINUX_mmap 0 elem_size nb_elems * PROT_READ PROT_WRITE | MAP_PRIVATE MAP_ANONYMOUS | 0 1 - 0 sys6
+    if dup 0 < then "error allocating array" print 1 exit end
+end
+
+func array_deallocate ( array ptr , nb_elems int , elem_size int )
+    LINUX_munmap array nb_elems elem_size * sys2
+    if 0 < then "error deallocating array" print 1 exit end
+end
+
+func array_clone ( array ptr , nb_elems int , elem_size int )
+    var array.clone ptr in 
+        @array.clone nb_elems elem_size array_allocate :=
+
+    nb_elems elem_size * array array.clone memcopy
+    array.clone
+end
+
+func print_array ( array ptr , nb_elems int , elem_size int )
+    var i int in @i 0 :=
+    while i nb_elems < do
+        i elem_size * array + m> put " " print
+        @i inc
+    done
+    "\n-------------" println
+end
+
+enum
+    PATH
+    CRYSTAL
+    ROBOT
+    SHELTER
+end
+
+struct Cell
+    field id int end
+    field x  int end
+    field y  int end
+    field occupied bool end
+end
+
+%define MAX_Cell_COUNT 100 100 * %end
+%define sizeof(Cell)          25 %end
+var Cells[]       ptr in @Cells[] MAX_Cell_COUNT sizeof(Cell) array_allocate :=
+var Cells[].count int in @Cells[].count 0 :=
+
+struct Robot
+    field x int end 
+    field y int end 
+    field shelter.x int end 
+    field shelter.y int end 
+end
+%define MAX_ROBOTS_COUNT 20 %end
+%define sizeof(Robot) 32 %end
+
+func robots_array[].new
+    MAX_ROBOTS_COUNT sizeof(Robot) array_allocate
+end
+
+struct Shelter
+    field x int end 
+    field y int end 
+    field occupied bool end
+end
+%define MAX_SHELTERS_COUNT 20 %end
+%define sizeof(Shelter) 17 %end
+
+func shelters_array[].new
+    MAX_SHELTERS_COUNT sizeof(Shelter) array_allocate
+end
+
+struct Neighbor
+    field addr ptr end # pointer to another roundabout
+    field distance int end
+end
+%define MAX_NEIGHBORS_COUNT 20 %end
+%define sizeof(Neighbor) 16 %end
+
+func neighbors_array[].new
+    MAX_NEIGHBORS_COUNT sizeof(Neighbor) array_allocate
+end
+
+struct Roundabout
+    field x int end 
+    field y int end
+    field neighbors[] ptr end
+    field neighbors[].count int end
+end
+%define MAX_ROUNDABOUTS_COUNT 200 %end
+%define sizeof(Roundabout) 32 %end
+
+func roundabouts_array[].new
+    MAX_ROUNDABOUTS_COUNT sizeof(Roundabout) array_allocate
+end
+
+struct Map
+    field rows int end
+    field cols int end
+    field grid[] ptr end # pointer to Cells[]
+    field robots[] ptr end # points to Robots[]
+    field robots[].count int end
+    field shelters[] ptr end
+    field shelters[].count int end
+    field roundabouts[] ptr end
+    field roundabouts[].count int end
+end
+%define MAX_MAPS_COUNT 6 %end
+%define sizeof(Map)   72 %end
+var Maps[]       ptr in @Maps[] MAX_MAPS_COUNT sizeof(Map) array_allocate :=
+var Maps[].count int in @Maps[].count 0 :=
+
+# useful for grids
+var INPUT_ROWS int in @INPUT_ROWS 0 :=
+var INPUT_COLS int in @INPUT_COLS 0 :=
+
+func parse_input ( input.len int , input.addr char ptr )
+
+    var line.addr char ptr in
+    var line.len int in
+    var word.addr char ptr in
+    var word.len int in
+
+    @INPUT_ROWS 0 :=
+
+    # current map create cells
+    var cells[]       ptr in @cells[] MAX_Cell_COUNT sizeof(Cell) array_allocate :=
+    var cells[].count int in @cells[].count 0 :=
+
+    var robots[]       ptr in @robots[] robots_array[].new :=
+    var robots[].count int in @robots[].count 0 :=
+    
+    var shelters[]       ptr in @shelters[] shelters_array[].new :=
+    var shelters[].count int in @shelters[].count 0 :=
+    
+    var roundabouts[]       ptr in @roundabouts[] roundabouts_array[].new :=
+    var roundabouts[].count int in @roundabouts[].count 0 :=
+
+    var cell Cell in
+    var robot Robot in
+    var shelter Shelter in
+    #var roundabout Roundabout in
+
+    # process each line...
+    while input.len 0 > do
+
+        if input.addr as_char '\n' = then
+                # new map to store
+                var map Map in 
+                @map.rows INPUT_ROWS :=
+                @map.cols INPUT_COLS :=
+                @map.grid[] cells[]  :=
+                @map.robots[] robots[] :=
+                @map.robots[].count robots[].count :=
+                @map.shelters[] shelters[] :=
+                @map.shelters[].count shelters[].count :=
+                @map.roundabouts[] roundabouts[] :=
+                @map.roundabouts[].count roundabouts[].count :=
+
+                # copy to maps
+                sizeof(Map) @map Maps[].count sizeof(Map) * Maps[] + memcopy
+                @Maps[].count inc
+                
+                "storing new map" println
+                INPUT_ROWS put "x" print INPUT_COLS putln
+                robots[].count put " robots" println
+                shelters[].count put " shelters" println
+
+                # create new cells array , roundabout ...
+                @cells[] MAX_Cell_COUNT sizeof(Cell) array_allocate :=
+                @cells[].count 0 :=
+
+                @robots[] robots_array[].new :=
+                @robots[].count 0 :=
+        
+                @shelters[] shelters_array[].new :=
+                @shelters[].count 0 :=
+        
+                @roundabouts[] roundabouts_array[].new :=
+                @roundabouts[].count 0 :=
+                
+                # go to next map
+                @input.addr input.addr 1 + :=
+                @input.len  input.len  1 - :=
+                
+                # reset ROWS
+                @INPUT_ROWS 0 :=
+
+                continue
+        end
+
+        input.len input.addr chomp_line @line.addr =: @line.len =:
+
+        "line: <" print line.len line.addr print ">" println
+
+        if line.len 0 = then 
+
+                var map Map in 
+                @map.rows INPUT_ROWS :=
+                @map.cols INPUT_COLS :=
+                @map.grid[] cells[]  :=
+                @map.robots[] robots[] :=
+                @map.robots[].count robots[].count :=
+                @map.shelters[] shelters[] :=
+                @map.shelters[].count shelters[].count :=
+                @map.roundabouts[] roundabouts[] :=
+                @map.roundabouts[].count roundabouts[].count :=
+
+                # copy to maps
+                sizeof(Map) @map Maps[].count sizeof(Map) * Maps[] + memcopy
+                @Maps[].count inc
+
+                "storing new map" println
+                INPUT_ROWS put "x" print INPUT_COLS putln
+                robots[].count put " robots" println
+                shelters[].count put " shelters" println
+
+            break
+        end
+        
+        @input.addr input.addr line.len + 1 + :=
+        @input.len  input.len  line.len - :=
+
+        @INPUT_COLS 0 :=
+
+        # process each word...
+        while line.len 0 > do
+            
+            var chomped int in @chomped 0 :=
+
+            %define get_next_word
+                @chomped 0 := # trim_count
+
+                line.len line.addr trim    @line.addr =: @line.len =: # trim without count
+                #line.len line.addr trim_with_count    @line.addr =: @line.len =: @chomped =:
+                line.len line.addr special_chomp_word @word.addr =: @word.len =:
+
+                @line.addr line.addr word.len + 1 + chomped + :=
+                @line.len  line.len  word.len - chomped - :=
+            %end
+
+            %define print_word "<" print word.len word.addr print ">\n" print %end
+
+            #if word.len 0 = then 
+            #    break 
+            #end
+
+            get_next_word
+            #print_word
+            
+            while word.len 0 > do
+
+                if word.addr as_char '.' = then
+                    @cell.id PATH :=
+
+                elif word.addr as_char '#' = then
+                    @cell.id CRYSTAL :=
+
+                elif word.addr as_char '@' = then
+                    @cell.id ROBOT :=
+
+                    @robot.x INPUT_ROWS :=
+                    @robot.y INPUT_COLS :=
+                    sizeof(Robot) @robot robots[].count sizeof(Robot) * robots[] + memcopy
+                    @robots[].count inc
+
+                elif word.addr as_char 'S' = then
+                    @cell.id SHELTER :=
+
+                    @shelter.x INPUT_ROWS :=
+                    @shelter.y INPUT_COLS :=
+                    @shelter.occupied false :=
+                    sizeof(Shelter) @shelter shelters[].count sizeof(Shelter) * shelters[] + memcopy
+                    @shelters[].count inc
+                end
+
+                @cell.x INPUT_ROWS :=
+                @cell.y INPUT_COLS :=
+                @cell.occupied false := # can only be occupied when SHELTER have a ROBOT inside
+
+                sizeof(Cell) @cell cells[].count sizeof(Cell) * cells[] + memcopy
+                @cells[].count inc
+
+                @word.addr inc
+                @word.len dec
+                
+                @INPUT_COLS inc
+
+                @line.addr inc
+                @line.len dec
+            done
+
+
+            #if line.addr as_char '\n' = then
+            #    @line.addr inc
+            #    @line.len dec
+            #    break
+            #end
+
+        done
+
+        @INPUT_ROWS inc
+
+    done
+
+    if Cells[].count MAX_Cell_COUNT > then
+        "too much stuff in Cell" println
+        1 exit
+    end
+
+end
+
+func slurp_input_file ( file_path.len int , file_path.addr char ptr )
+    file_path.addr file_path_to_memory_pointer
+    parse_input
+end
+
+# ----------------------------------------------------
+
+"../inputs/10.txt"
+#"../inputs/sample-10.txt"
+slurp_input_file
+
+"------------------------------------------------------------" println
+
+var part1_res int in
+var part2_res int in
+
+# ----------------------------------------------------
+
+func get ( dst ptr , index int , size int , src[] ptr )
+    size index size * src[] + dst memcopy
+end
+
+func push ( src ptr , index int , size int , dst ptr )
+    size src index size * dst + memcopy
+end
+
+func print_robots ( robots[] ptr , robots[].count int )
+    var robot Robot in
+    var i int in
+    @i 0 :=
+    while i robots[].count < do
+        @robot i sizeof(Robot) robots[] get
+        "[" print i put "] Robot: x=" print robot.x put ", y=" print robot.y putln
+        "      |_> " print " shelter.x=" print robot.shelter.x put ", shelter.y=" print robot.shelter.y putln
+        @i inc
+    done
+end
+
+func print_shelters ( shelters[] ptr , shelters[].count int )
+    var shelter Shelter in
+    var i int in
+    @i 0 :=
+    while i shelters[].count < do
+        @shelter i sizeof(Shelter) shelters[] get
+        "[" print i put "] Shelter: x=" print shelter.x put ", y=" print shelter.y putln
+        @i inc
+    done
+end
+
+func print_roundabouts ( roundabouts[] ptr , roundabouts[].count int )
+    var roundabout Roundabout in
+    var i int in
+    @i 0 :=
+    while i roundabouts[].count < do
+        @roundabout i sizeof(Roundabout) roundabouts[] get
+        "[" print i put "] Roundabout: x=" print roundabout.x put ", y=" print roundabout.y putln
+        @i inc
+    done
+end
+
+func get_index ( row int , col int , map_cols int )
+    row map_cols * col + 
+end
+
+func print_map ( map_index int )
+    var map Map in
+    sizeof(Map) map_index sizeof(Map) * Maps[] + @map memcopy
+
+    var cell Cell in
+    var i int in
+    var j int in
+    @i 0 :=
+    while i map.rows < do
+        @j 0 :=
+        while j map.cols < do
+            sizeof(Cell) i j map.cols get_index sizeof(Cell) * map.grid[] + @cell memcopy
+            if cell.id PATH = then
+                "." print
+            elif cell.id CRYSTAL = then
+                "#" print
+            elif cell.id ROBOT   = then
+                "@" print
+            elif cell.id SHELTER = then
+                "S" print
+            end
+            @j inc
+        done
+        "\n" print
+        @i inc
+    done
+    
+    map.robots[] map.robots[].count print_robots
+    map.shelters[] map.shelters[].count print_shelters
+    map.roundabouts[] map.roundabouts[].count print_roundabouts
+
+end
+
+func print_maps
+    var i int in
+    @i 0 :=
+    while i Maps[].count < do
+        i print_map
+        "--------------------------------" println
+        @i inc
+    done
+end
+
+
+func is_an_intersection ( x int , y int , rows int , cols int , grid[] ptr )
+    var c Cell in
+    var index int in
+
+    var count int in @count 0 :=
+    
+    if x 1 - 0 >= then
+        @index x 1 - y cols get_index :=
+        @c index sizeof(Cell) grid[] get
+        if c.id CRYSTAL != then @count inc end
+    end
+
+    if x 1 + rows < then
+        @index x 1 + y cols get_index :=
+        @c index sizeof(Cell) grid[] get
+        if c.id CRYSTAL != then @count inc end
+    end
+    
+    if y 1 - 0 >= then
+        @index x y 1 - cols get_index :=
+        @c index sizeof(Cell) grid[] get
+        if c.id CRYSTAL != then @count inc end
+    end
+    
+    if y 1 + cols < then
+        @index x y 1 + cols get_index :=
+        @c index sizeof(Cell) grid[] get
+        if c.id CRYSTAL != then @count inc end
+    end
+
+    count 3 >= # bool
+end
+
+func get_roundabouts ( map0 ptr )
+
+    var map Map in
+    sizeof(Map) map0 @map memcopy
+
+    var c Cell in
+    var c.index int in # in array
+    var i int in
+    var j int in
+
+    var roundabout Roundabout in
+
+    @i 0 :=
+    while i map.rows < do
+        @j 0 :=
+        while j map.cols < do
+            @c.index i j map.cols get_index :=
+            @c c.index sizeof(Cell) map.grid[] get 
+            
+            # if not a crystal
+            if c.id CRYSTAL != then
+                # for each neighbor, check if walkable
+                if c.x c.y map.rows map.cols map.grid[] is_an_intersection then
+                    # it is a roundabout
+                    @roundabout.x c.x :=
+                    @roundabout.y c.y :=
+                    @roundabout.neighbors[] neighbors_array[].new :=
+                    @roundabout.neighbors[].count 0 :=
+
+                    @roundabout map.roundabouts[].count sizeof(Roundabout) map.roundabouts[] push
+                    @map.roundabouts[].count inc
+                end
+            end
+
+            @j inc
+        done
+        @i inc
+    done
+    
+    sizeof(Map) @map map0 memcopy
+end
+
+func populate_roundabouts
+    # for each map, get roundabouts... 
+    var map Map in
+    var i int in
+    @i 0 :=
+    while i Maps[].count < do
+        @map i sizeof(Map) Maps[] get
+        @map get_roundabouts
+        sizeof(Map) @map i sizeof(Map) * Maps[] + memcopy
+        @i inc
+    done
+
+    # ... and get roundabouts neighbors/distance
+    # TODO ????????????????
+
+end
+
+#--------------------------------------------------
+
+enum # directions
+    NONE
+    UP
+    DOWN
+    LEFT
+    RIGHT
+end
+
+struct Queue_Element
+    field x int end
+    field y int end
+    field direction int end
+    field score int end
+end
+%define sizeof(Queue_Element) 32 %end
+%define MAX_QUEUE_COUNT 10000 %end
+
+func can_go ( x int , y int , direction int , map.cols int , grid[] ptr )
+    var c Cell in
+    var index int in
+
+    # up
+    if   direction UP    = then @index x 1 - y map.cols get_index :=
+    elif direction DOWN  = then @index x 1 + y map.cols get_index :=
+    elif direction RIGHT = then @index x y 1 + map.cols get_index :=
+    elif direction LEFT  = then @index x y 1 - map.cols get_index :=
+    end
+
+    sizeof(Cell) index sizeof(Cell) * grid[] + @c memcopy
+
+    #if c.id PATH =
+    #   c.id SHELTER = c.occupied false = and or
+    #then true
+    #else false
+    #end
+
+    #test (works on inputs)
+    if c.id CRYSTAL !=
+    then true
+    else false
+    end
+
+end
+
+func is_unoccupied_shelter ( x int , y int , direction int , map.cols int , grid[] ptr )
+    var c Cell in
+    var index int in
+    @index x y map.cols get_index :=
+    sizeof(Cell) index sizeof(Cell) * grid[] + @c memcopy
+
+    if c.id SHELTER = c.occupied false = and then true else false end
+end
+
+struct Visited_P1 # part1
+    field index int end
+    field direction int end
+end
+%define sizeof(Visited_P1) 16 %end
+
+var Visited_P1[]       ptr in @Visited_P1[] MAX_QUEUE_COUNT sizeof(Visited_P1) array_allocate :=
+var Visited_P1[].count int in @Visited_P1[].count 0 :=
+
+func already_visited_p1 ( index int , direction int )
+    var v Visited_P1 in
+    var i int in
+    @i 0 :=
+    while i Visited_P1[].count < do
+        @v i sizeof(Visited_P1) Visited_P1[] get
+        if v.index index = v.direction direction = and then
+            true
+            return
+        end
+        @i inc
+    done
+    false
+end
+
+func visit_p1 ( index int , direction int )
+    var v Visited_P1 in
+    @v.index index :=
+    @v.direction direction :=
+    @v Visited_P1[].count sizeof(Visited_P1) Visited_P1[] push
+    @Visited_P1[].count inc
+end
+
+func go_to_closest_shelter ( robot0 ptr , map0 ptr )
+
+    var map     Map in sizeof(Map)   map0   @map   memcopy
+    var robot Robot in sizeof(Robot) robot0 @robot memcopy
+    # - - - - - - - - - - - - - - - - - - - - - - - - - -
+    # the visits 
+    # (index, direction)
+    @Visited_P1[].count 0 :=
+    # - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+    var queue[]        ptr in @queue[] MAX_QUEUE_COUNT sizeof(Queue_Element) array_allocate :=
+    var queue[].count  int in @queue[].count  0 :=
+    var queue[].cursor int in @queue[].cursor 0 :=
+    
+    var ne Queue_Element in
+
+    var e Queue_Element in
+        @e.x robot.x      :=
+        @e.y robot.y      :=
+        @e.direction NONE :=
+        @e.score 0        :=
+
+    @e queue[].count sizeof(Queue_Element) queue[] push
+    @queue[].count inc
+
+
+    while queue[].count 0 > do
+
+        # queue pop
+        @e queue[].cursor sizeof(Queue_Element) queue[] get
+        @queue[].count  dec
+        @queue[].cursor inc
+
+        #"x:" print e.x put ", y:" print e.y putln
+
+        if e.x e.y map.cols get_index e.direction already_visited_p1 then
+            #"already seen" println
+            continue
+        else
+           e.x e.y map.cols get_index e.direction visit_p1
+        end
+
+        if e.x e.y e.direction map.cols map.grid[] is_unoccupied_shelter then
+            #"Found a shelter for robot with steps = " print e.score putln
+            break
+        end
+
+        if e.x e.y UP map.cols map.grid[] can_go then
+            @ne.x            e.x 1 -     :=
+            @ne.y            e.y         :=
+            @ne.direction    UP          :=
+            @ne.score        e.score 1 + :=
+            @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+            #"can go UP to x=" print ne.x put ",y=" print ne.y putln
+        end
+        
+        if e.x e.y DOWN map.cols map.grid[] can_go then
+            @ne.x            e.x 1 +     :=
+            @ne.y            e.y         :=
+            @ne.direction    DOWN        :=
+            @ne.score        e.score 1 + :=
+            @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+            #"can go DOWN to x=" print ne.x put ",y=" print ne.y putln
+        end
+        
+        if e.x e.y RIGHT map.cols map.grid[] can_go then
+            @ne.x            e.x         :=
+            @ne.y            e.y 1 +     :=
+            @ne.direction    RIGHT       :=
+            @ne.score        e.score 1 + :=
+            @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+            #"can go RIGHT to x=" print ne.x put ",y=" print ne.y putln
+        end
+        
+        if e.x e.y LEFT map.cols map.grid[] can_go then
+            @ne.x            e.x         :=
+            @ne.y            e.y 1 -     :=
+            @ne.direction    LEFT        :=
+            @ne.score        e.score 1 + :=
+            @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+            #"can go LEFT to x=" print ne.x put ",y=" print ne.y putln
+        end
+    
+    done
+
+    # TODO: say this shelter is occupied for the next robots
+
+    # we put shelter.x shelter.y e.score for calling function to grab'em
+    e.x e.y e.score
+
+end
+
+func solve_map ( map0 ptr )
+    var map Map in
+    sizeof(Map) map0 @map memcopy
+
+    var score int in
+    @score 0 :=
+
+    var robot Robot in
+    var i int in
+    @i 0 :=
+    while i map.robots[].count < do
+        @robot i sizeof(Robot) map.robots[] get
+
+        @robot @map go_to_closest_shelter
+            score + @score   =:
+                    @robot.shelter.y =: # NOTE: we store shelter coordinates for part2
+                    @robot.shelter.x =:
+        
+        @robot i sizeof(Robot) map.robots[] push
+
+        @i inc
+    done
+   
+    score
+    
+end
+
+func part1
+   
+    #Maps[].count putln
+    #print_maps
+
+    var score int in
+    @score 1 :=
+
+    var map Map in
+    var i int in
+    @i 0 :=
+    while i Maps[].count < do
+        @map i sizeof(Map) Maps[] get
+        @map solve_map
+            score * @score =:
+        @i inc
+    done
+
+    score
+end
+
+#-------------------------------------------------------------
+
+# Every robot can be linked to its shelter location (TODO)
+# Select the move that tends to make them closer to their
+# respective shelter.
+# So, for each direction (UP, DOWN, LEFT, RIGHT) applied to
+# EVERY robot, compute their novel distance to their shelter
+# and select the direction that make the robots as a whole
+# closer to their destination.
+
+func coordinates_if_go ( x int , y int , direction int , map.cols int , grid[] ptr )
+    var c Cell in
+    var index int in
+
+    if   direction UP    = then @index x 1 - y map.cols get_index :=
+    elif direction DOWN  = then @index x 1 + y map.cols get_index :=
+    elif direction RIGHT = then @index x y 1 + map.cols get_index :=
+    elif direction LEFT  = then @index x y 1 - map.cols get_index :=
+    end
+
+    sizeof(Cell) index sizeof(Cell) * grid[] + @c memcopy
+
+
+    if c.id CRYSTAL != then 
+
+        c.x c.y
+
+    else
+        x y
+    end
+end
+
+func all_robots_in_shelter ( map.robots[] ptr , map.robots[].count int )
+    var robot Robot in
+    var i int in
+    @i 0 :=
+    while i map.robots[].count < do
+        @robot i sizeof(Robot) map.robots[] get
+        if 
+            robot.x robot.shelter.x != 
+            robot.y robot.shelter.y != or 
+        then
+            false return
+        end
+        @i inc
+    done
+    true
+end
+
+struct Visited_P2 # part1
+    field robots[] ptr end
+    field score int end
+end
+%define sizeof(Visited_P2) 16 %end
+
+var Visited_P2[]       ptr in @Visited_P2[] MAX_QUEUE_COUNT sizeof(Visited_P2) array_allocate :=
+var Visited_P2[].count int in @Visited_P2[].count 0 :=
+
+func visit_p2 ( robots[] ptr , score int )
+    var v Visited_P2 in
+    @v.robots[] robots[] :=
+    @v.score score :=
+    @v Visited_P2[].count sizeof(Visited_P2) Visited_P2[] push
+    @Visited_P2[].count inc
+end
+
+func already_visited_p2 ( robots[] ptr , robots[].count int , score int )
+    var r0 Robot in
+    var r1 Robot in
+
+    var v Visited_P2 in
+
+    var i int in
+    var j int in
+    @i 0 :=
+    while i Visited_P2[].count < do
+        @v i sizeof(Visited_P2) Visited_P2[] get
+        if v.score score != then
+            @i inc
+            continue
+        end
+        @j 0 :=
+
+        var all_match bool in @all_match true :=
+
+        while j robots[].count < do
+            @r0 j sizeof(Robot) robots[]   get
+            @r1 j sizeof(Robot) v.robots[] get
+            if r0.x r1.x != r0.y r1.y != or then
+                @all_match false :=
+            end
+            @j inc
+        done
+
+        if all_match then
+            true return
+        end
+
+        @i inc
+    done
+    false
+end
+
+struct Queue_Element_P2
+    field robots[] ptr end
+    field score int end
+    field steps int end
+end
+%define sizeof(Queue_Element_P2) 24 %end
+%define MAX_QUEUE_COUNT 10000 %end
+
+func sort_by_ascending_score ( queue[] ptr , queue[].cursor int , queue[].count int )
+    
+    # just put best front
+
+    var e0 Queue_Element_P2 in
+    var best_score int in @best_score 999999999 :=
+    var best_steps int in @best_steps 999999999 :=
+    var best_index int in @best_index 0 1 - :=
+
+    var i int in
+    @i queue[].cursor :=
+    while i queue[].count queue[].cursor + < do
+        @e0 i sizeof(Queue_Element_P2) queue[] get
+
+        if e0.score best_score < then
+
+            @best_score e0.score :=
+            @best_steps e0.steps :=
+            @best_index i :=
+
+        elif e0.score best_score = then
+
+            if e0.steps best_steps < then
+                @best_score e0.score :=
+                @best_steps e0.steps :=
+                @best_index i :=
+            end
+
+        end
+        @i inc
+    done
+    
+    var e1 Queue_Element_P2 in
+    @e1 queue[].cursor sizeof(Queue_Element_P2) queue[] get
+    @e0 best_index sizeof(Queue_Element_P2) queue[] get
+    @e0 queue[].cursor sizeof(Queue_Element_P2) queue[] push
+    @e1 best_index sizeof(Queue_Element_P2) queue[] push
+end
+
+func solve_map_part2 ( map0 ptr )
+    var map Map in
+    sizeof(Map) map0 @map memcopy
+
+    var steps int in
+    var score int in
+
+    var direction int in
+    var robot Robot in
+    var i int in
+
+    #--------------------------
+
+    # ( robots[], score )
+    var queue[] ptr in @queue[] MAX_QUEUE_COUNT sizeof(Queue_Element_P2) array_allocate :=
+    var queue[].count  int in @queue[].count  0 :=
+    var queue[].cursor int in @queue[].cursor 0 :=
+   
+    var e Queue_Element_P2 in
+        @e.robots[] map.robots[] map.robots[].count sizeof(Robot) array_clone :=
+        @e.score 0 :=
+        @e.steps 0 :=
+        
+        @e queue[].count sizeof(Queue_Element_P2) queue[] push
+        @queue[].count inc
+
+    var ne Queue_Element_P2 in
+
+    #--------------------------
+    
+    while queue[].count 0 > do
+
+        queue[] queue[].cursor queue[].count sort_by_ascending_score 
+   
+        # pop
+        @e queue[].cursor sizeof(Queue_Element_P2) queue[] get
+        @queue[].cursor inc
+        @queue[].count dec
+
+        #e.robots[] map.robots[].count print_robots
+
+        if e.robots[] map.robots[].count e.score already_visited_p2 then
+            continue
+        else
+            e.robots[] e.score visit_p2
+        end
+
+        if e.robots[] map.robots[].count all_robots_in_shelter then
+            "fuckin-finally!" println
+            e.steps putln
+            #1 exit
+            e.steps
+            break
+        end
+
+        @direction 1 :=
+        while direction 5 < do
+
+            var next_robots[] ptr in
+            @next_robots[] e.robots[] map.robots[].count sizeof(Robot) array_clone :=
+
+            var next_score int in @next_score 0 :=
+
+            var furthest_robot int in @furthest_robot 0 :=
+            
+            @i 0 :=
+            while i map.robots[].count < do
+
+                @robot i sizeof(Robot) e.robots[] get
+                
+                robot.x robot.y direction map.cols map.grid[] coordinates_if_go
+                    @robot.y =:
+                    @robot.x =:
+                
+                @robot i sizeof(Robot) next_robots[] push
+                
+                var s int in
+                #TODO: a map for each robot with all cell values = distance to shelter
+                @robot @map go_to_closest_shelter
+                    @s =:
+                    drop drop # we drop shelter coordinates (no more useful)
+
+                if s furthest_robot > then
+                    @furthest_robot s :=
+                end
+
+                @i inc
+            done
+
+            @ne.robots[] next_robots[] :=
+            @ne.score e.steps furthest_robot + :=
+            @ne.steps e.steps 1 + :=
+
+            #if ne.robots[] map.robots[].count ne.score already_visited_p2 not then
+
+                @ne queue[].count queue[].cursor + sizeof(Queue_Element_P2) queue[] push
+                @queue[].count inc
+
+            #end
+                
+
+            @direction inc
+
+        done
+
+    done
+
+    #"leaving brecouille" println
+
+    
+end
+
+func part2
+#    print_maps
+    var score int in
+    @score 1 :=
+
+    var map Map in
+    var i int in
+    @i 0 :=
+    while i Maps[].count < do
+        @map i sizeof(Map) Maps[] get
+        @map solve_map_part2
+            score * @score =:
+        @i inc
+    done
+
+    "Part2 : " print score putln
+end
+
+populate_roundabouts # may not be necessary...
+
+@part1_res part1 :=
+#@part2_res part2 :=
+#part2
+
+"Part 1: " print part1_res put "\n" print
+#"Part 2: " print part2_res put "\n" print
+#part1
+#"-=- the end -=-" println
