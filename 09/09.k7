@@ -178,12 +178,12 @@ struct Cell
     field tile  int end
     field row   int end
     field col   int end
-    #field index int end
-    field sym   char end
+    field candidates[] ptr end
+    field candidates[].count int end
 end
 
 %define MAX_Cell_COUNT 140 140 * %end
-%define sizeof(Cell)      25 %end
+%define sizeof(Cell)      40 %end
 var Cells[]       ptr in @Cells[] MAX_Cell_COUNT sizeof(Cell) array_allocate :=
 var Cells[].count int in @Cells[].count 0 :=
 
@@ -191,8 +191,8 @@ var Cells[].count int in @Cells[].count 0 :=
 var INPUT_ROWS int in @INPUT_ROWS 0 :=
 var INPUT_COLS int in @INPUT_COLS 0 :=
 
-var expected_traces_count int in
-    @expected_traces_count 0 :=
+var EXPECTED_TRACES_COUNT int in
+    @EXPECTED_TRACES_COUNT 0 :=
 
 func parse_input ( input.len int , input.addr char ptr )
 
@@ -235,7 +235,6 @@ func parse_input ( input.len int , input.addr char ptr )
             %define print_word "<" print word.len word.addr print ">\n" print %end
 
             get_next_word
-            #print_word
 
             while word.len 0 > do
 
@@ -243,25 +242,25 @@ func parse_input ( input.len int , input.addr char ptr )
                     @cell.tile OBSTRUCTION :=
                 elif word.addr as_char '.' = then
                     @cell.tile DAMAGED :=
-                    @expected_traces_count inc
+                    @EXPECTED_TRACES_COUNT inc
                 elif word.addr as_char '|' = then
                     @cell.tile VERTICAL :=
-                    @expected_traces_count inc
+                    @EXPECTED_TRACES_COUNT inc
                 elif word.addr as_char '-' = then
                     @cell.tile HORIZONTAL :=
-                    @expected_traces_count inc
+                    @EXPECTED_TRACES_COUNT inc
                 elif word.addr as_char 'F' = then
                     @cell.tile TOP_LEFT :=
-                    @expected_traces_count inc
+                    @EXPECTED_TRACES_COUNT inc
                 elif word.addr as_char '7' = then
                     @cell.tile TOP_RIGHT :=
-                    @expected_traces_count inc
+                    @EXPECTED_TRACES_COUNT inc
                 elif word.addr as_char 'L' = then
                     @cell.tile BOTTOM_LEFT :=
-                    @expected_traces_count inc
+                    @EXPECTED_TRACES_COUNT inc
                 elif word.addr as_char 'J' = then
                     @cell.tile BOTTOM_RIGHT :=
-                    @expected_traces_count inc
+                    @EXPECTED_TRACES_COUNT inc
                 else
                     "ohoh" print 1 exit
                 end
@@ -269,7 +268,22 @@ func parse_input ( input.len int , input.addr char ptr )
                 @cell.row   INPUT_ROWS :=
                 @cell.col   INPUT_COLS :=
                 #@cell.index Cells[].count :=
-                @cell.sym   word.addr as_char :=
+
+                if cell.tile DAMAGED = then
+                    @cell.candidates[] 6 sizeof(int) array_allocate :=
+
+                    sizeof(int) 0 * cell.candidates[] + VERTICAL     >m
+                    sizeof(int) 1 * cell.candidates[] + HORIZONTAL   >m
+                    sizeof(int) 2 * cell.candidates[] + TOP_LEFT     >m
+                    sizeof(int) 3 * cell.candidates[] + TOP_RIGHT    >m
+                    sizeof(int) 4 * cell.candidates[] + BOTTOM_LEFT  >m
+                    sizeof(int) 5 * cell.candidates[] + BOTTOM_RIGHT >m
+                
+                    @cell.candidates[].count 6 :=
+                else
+                    @cell.candidates[] 0 1 - :=
+                    @cell.candidates[].count 0 1 - :=
+                end
 
                 sizeof(Cell) @cell sizeof(Cell) Cells[].count * Cells[] + memcopy
                 @Cells[].count inc
@@ -301,8 +315,6 @@ end
 
 "../inputs/09.txt"
 #"../inputs/sample-09.txt"
-#"./precomputed.txt" # our map from part1
-#"./sample-full.txt" # to test loop test
 slurp_input_file
 
 var part1_res int in
@@ -324,7 +336,24 @@ func print_tiles
             var cell Cell in
             sizeof(Cell) i j get_index_from_row_col sizeof(Cell) * Cells[] + @cell memcopy
 
-            1 @cell.sym print
+            if cell.tile OBSTRUCTION = then
+                "#" print
+            elif cell.tile DAMAGED = then
+                "." print
+            elif cell.tile TOP_RIGHT = then
+                "7" print
+            elif cell.tile TOP_LEFT = then
+                "F" print
+            elif cell.tile BOTTOM_RIGHT = then
+                "J" print
+            elif cell.tile BOTTOM_LEFT = then
+                "L" print
+            elif cell.tile HORIZONTAL = then
+                "-" print
+            elif cell.tile VERTICAL = then
+                "|" print
+            end
+
 
             @j inc
         done
@@ -364,15 +393,9 @@ func count_neighbors ( row int , col int )
     var c Cell in
     sizeof(Cell) row col get_index_from_row_col sizeof(Cell) * Cells[] + @c memcopy
 
-    var n Cell in
     var count int in
     @count 0 :=
 
-    #if row col ABOVE neighbor_tile DAMAGED != row col ABOVE neighbor_tile OBSTRUCTION != and then @count inc end
-    #if row col BELOW neighbor_tile DAMAGED != row col BELOW neighbor_tile OBSTRUCTION != and then @count inc end
-    #if row col LEFT  neighbor_tile DAMAGED != row col LEFT  neighbor_tile OBSTRUCTION != and then @count inc end
-    #if row col RIGHT neighbor_tile DAMAGED != row col RIGHT neighbor_tile OBSTRUCTION != and then @count inc end
-    
     if row col ABOVE Cells[] neighbor_tile OBSTRUCTION != then @count inc end
     if row col BELOW Cells[] neighbor_tile OBSTRUCTION != then @count inc end
     if row col LEFT  Cells[] neighbor_tile OBSTRUCTION != then @count inc end
@@ -380,22 +403,6 @@ func count_neighbors ( row int , col int )
 
     count
 end
-
-#func count_known_neighbors ( row int , col int )
-#    var c Cell in
-#    sizeof(Cell) row col get_index_from_row_col sizeof(Cell) * Cells[] + @c memcopy
-#
-#    var n Cell in
-#    var count int in
-#    @count 0 :=
-#
-#    if row col ABOVE neighbor_tile DAMAGED != row col ABOVE neighbor_tile OBSTRUCTION != and then @count inc end
-#    if row col BELOW neighbor_tile DAMAGED != row col BELOW neighbor_tile OBSTRUCTION != and then @count inc end
-#    if row col LEFT  neighbor_tile DAMAGED != row col LEFT  neighbor_tile OBSTRUCTION != and then @count inc end
-#    if row col RIGHT neighbor_tile DAMAGED != row col RIGHT neighbor_tile OBSTRUCTION != and then @count inc end
-#    
-#    count
-#end
 
 func count_blocking ( row int , col int )
     var c Cell in
@@ -584,19 +591,12 @@ func deduce ( start_row int , start_col int )
 
             sizeof(Cell) i j get_index_from_row_col sizeof(Cell) * Cells[] + @cell memcopy
 
-            #"--> " print i put " " print j putln
-
             %define copy_back 
                 sizeof(Cell) @cell i j get_index_from_row_col sizeof(Cell) * Cells[] + memcopy
                 # and recurse!?
                 i 1 - j 1 - deduce
                 return
             %end
-
-            # pb:
-            #      |
-            #     -.-
-            #      |
 
             if 
                 cell.tile DAMAGED = 
@@ -605,32 +605,26 @@ func deduce ( start_row int , start_col int )
                 # First check non-damaged neighbors and adapt...
 
                 if   i j LEFT   Cells[] neighbor_tile i j RIGHT  Cells[] neighbor_tile NO_WILDCARD connect_left_right  then
-                    @cell.sym '-' :=
                     @cell.tile HORIZONTAL :=
                     copy_back
 
                 elif i j ABOVE  Cells[] neighbor_tile i j BELOW  Cells[] neighbor_tile NO_WILDCARD connect_above_below then
-                    @cell.sym '|' :=
                     @cell.tile VERTICAL :=
                     copy_back
 
                 elif i j ABOVE  Cells[] neighbor_tile i j LEFT   Cells[] neighbor_tile NO_WILDCARD connect_above_left  then
-                    @cell.sym 'J' :=
                     @cell.tile BOTTOM_RIGHT :=
                     copy_back
 
                 elif i j ABOVE  Cells[] neighbor_tile i j RIGHT  Cells[] neighbor_tile NO_WILDCARD connect_above_right then
-                    @cell.sym 'L' :=
                     @cell.tile BOTTOM_LEFT :=
                     copy_back
 
                 elif i j BELOW  Cells[] neighbor_tile i j LEFT   Cells[] neighbor_tile NO_WILDCARD connect_below_left  then
-                    @cell.sym '7' :=
                     @cell.tile TOP_RIGHT :=
                     copy_back
 
                 elif i j BELOW  Cells[] neighbor_tile i j RIGHT  Cells[] neighbor_tile NO_WILDCARD connect_below_right then
-                    @cell.sym 'F' :=
                     @cell.tile TOP_LEFT :=
                     copy_back
 
@@ -639,32 +633,26 @@ func deduce ( start_row int , start_col int )
                 # Else, if exactly 2 blocking, try connecting with neighbors with "wildcard" (damaged)
                 if i j count_blocking 2 = then
                     if   i j LEFT   Cells[] neighbor_tile i j RIGHT  Cells[] neighbor_tile WITH_WILDCARD connect_left_right  then
-                        @cell.sym '-' :=
                         @cell.tile HORIZONTAL :=
                         copy_back
 
                     elif i j ABOVE  Cells[] neighbor_tile i j BELOW  Cells[] neighbor_tile WITH_WILDCARD connect_above_below then
-                        @cell.sym '|' :=
                         @cell.tile VERTICAL :=
                         copy_back
 
                     elif i j ABOVE  Cells[] neighbor_tile i j LEFT   Cells[] neighbor_tile WITH_WILDCARD connect_above_left  then
-                        @cell.sym 'J' :=
                         @cell.tile BOTTOM_RIGHT :=
                         copy_back
 
                     elif i j ABOVE  Cells[] neighbor_tile i j RIGHT  Cells[] neighbor_tile WITH_WILDCARD connect_above_right then
-                        @cell.sym 'L' :=
                         @cell.tile BOTTOM_LEFT :=
                         copy_back
 
                     elif i j BELOW  Cells[] neighbor_tile i j LEFT   Cells[] neighbor_tile WITH_WILDCARD connect_below_left  then
-                        @cell.sym '7' :=
                         @cell.tile TOP_RIGHT :=
                         copy_back
 
                     elif i j BELOW  Cells[] neighbor_tile i j RIGHT  Cells[] neighbor_tile WITH_WILDCARD connect_below_right then
-                        @cell.sym 'F' :=
                         @cell.tile TOP_LEFT :=
                         copy_back
 
@@ -721,11 +709,22 @@ end
 
 func part1
     0 0 deduce
-    #print_tiles
     compute_microseconds put
 end
 
 #---------------------------------
+
+func is_damaged ( i int , j int )
+    var cell Cell in
+    sizeof(Cell) i j get_index_from_row_col sizeof(Cell) * Cells[] + @cell memcopy
+    if cell.tile DAMAGED = then true else false end
+end
+
+func is_tile ( i int , j int , tile int )
+    var cell Cell in
+    sizeof(Cell) i j get_index_from_row_col sizeof(Cell) * Cells[] + @cell memcopy
+    if cell.tile tile = then true else false end
+end
 
 func already_visited ( row int , col int , visited[] ptr , visited[].count int )
     var i int in
@@ -735,7 +734,6 @@ func already_visited ( row int , col int , visited[] ptr , visited[].count int )
     while i visited[].count < do
         sizeof(int) i sizeof(int) * visited[] + @visited_index memcopy
         if visited_index index = then
-            #"already visited: " print row put " , " print col putln
             true
             return
         end
@@ -749,322 +747,31 @@ func visit ( row int , col int , visited[] ptr , visited[].count int )
         return
     end
 
-    #"visiting: " print row put " , " print col putln
-    
     var index int in @index row col get_index_from_row_col :=
     sizeof(int) @index visited[].count sizeof(int) * visited[] + memcopy
 end
 
-#func does_small_loop ( start_row int , start_col int )
-#    var c Cell in
-#    sizeof(Cell) start_row start_col get_index_from_row_col sizeof(Cell) * Cells[] + @c memcopy
-#
-#    var visited[] ptr in @visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_allocate :=
-#    var visited[].count int in @visited[].count 0 :=
-#
-#    %define deallocate_visited[] visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_deallocate %end
-#
-#    %define visit_current
-#        c.row c.col visited[] visited[].count visit
-#        @visited[].count inc
-#    %end
-#   
-#    var tiles_count int in @tiles_count 0 :=
-#
-#    while true do
-#
-#        1 @c.sym print " " print
-#        #c.row put " " print c.col putln
-#
-#        @tiles_count inc
-#
-#        # if we find a node with already two visited neighbors: we have looped 
-#        var visited_neighbors_count int in
-#        @visited_neighbors_count 0 :=
-#
-#        var damaged_neighbors_count int in @damaged_neighbors_count 0 :=
-#        var damaged_neighbor_row int in
-#        var damaged_neighbor_col int in
-#        var damaged_neighbor_position int in
-#
-#        # take one neighbor 
-#        var n_above.tile int in
-#        var n_below.tile int in
-#        var n_right.tile int in
-#        var n_left.tile  int in
-#
-#        @n_above.tile c.row c.col ABOVE  Cells[] neighbor_tile :=
-#        @n_below.tile c.row c.col BELOW  Cells[] neighbor_tile :=
-#        @n_right.tile c.row c.col RIGHT  Cells[] neighbor_tile :=
-#        @n_left.tile  c.row c.col LEFT   Cells[] neighbor_tile :=
-#
-#        if  
-#            n_above.tile OBSTRUCTION != 
-#            n_above.tile DAMAGED != and 
-#            n_above.tile c.tile NO_WILDCARD connect_above_below and
-#        then
-#            if c.row 1 - c.col visited[] visited[].count already_visited not then # visited?
-#                visit_current
-#                sizeof(Cell) c.row 1 - c.col get_index_from_row_col sizeof(Cell) * Cells[] + @c memcopy
-#                continue
-#            else @visited_neighbors_count inc
-#            end
-#        elif
-#            n_above.tile c.tile WITH_WILDCARD connect_above_below
-#        then
-#            @damaged_neighbors_count inc
-#            @damaged_neighbor_row c.row 1 - :=
-#            @damaged_neighbor_col c.col     :=
-#            @damaged_neighbor_position ABOVE :=
-#        end
-#
-#        if 
-#            n_below.tile OBSTRUCTION != 
-#            n_below.tile DAMAGED != and 
-#            c.tile n_below.tile NO_WILDCARD connect_above_below and 
-#        then
-#            if c.row 1 + c.col visited[] visited[].count already_visited not then # visited?
-#                visit_current
-#                sizeof(Cell) c.row 1 + c.col get_index_from_row_col sizeof(Cell) * Cells[] + @c memcopy
-#                continue
-#            else @visited_neighbors_count inc
-#            end
-#        elif
-#            c.tile n_below.tile WITH_WILDCARD connect_above_below
-#        then
-#            @damaged_neighbors_count inc
-#            @damaged_neighbor_row c.row 1 + :=
-#            @damaged_neighbor_col c.col     :=
-#            @damaged_neighbor_position BELOW :=
-#        end
-#
-#        if 
-#            n_right.tile OBSTRUCTION != 
-#            n_right.tile DAMAGED != and 
-#            c.tile n_right.tile NO_WILDCARD connect_left_right  and 
-#        then
-#            if c.row c.col 1 + visited[] visited[].count already_visited not then # visited?
-#                visit_current
-#                sizeof(Cell) c.row c.col 1 + get_index_from_row_col sizeof(Cell) * Cells[] + @c memcopy
-#                continue
-#            else @visited_neighbors_count inc
-#            end
-#        elif
-#            c.tile n_right.tile WITH_WILDCARD connect_left_right
-#        then
-#            @damaged_neighbors_count inc
-#            @damaged_neighbor_row c.row     :=
-#            @damaged_neighbor_col c.col 1 + :=
-#            @damaged_neighbor_position RIGHT :=
-#        end
-#
-#        if 
-#            n_left.tile  OBSTRUCTION != 
-#            n_left.tile  DAMAGED != and 
-#            n_left.tile c.tile  NO_WILDCARD connect_left_right  and 
-#        then
-#            if c.row c.col 1 - visited[] visited[].count already_visited not then # visited?
-#                visit_current
-#                sizeof(Cell) c.row c.col 1 - get_index_from_row_col sizeof(Cell) * Cells[] + @c memcopy
-#                continue
-#            else @visited_neighbors_count inc
-#            end
-#        elif
-#            n_left.tile c.tile  WITH_WILDCARD connect_left_right
-#        then
-#            @damaged_neighbors_count inc
-#            @damaged_neighbor_row c.row     :=
-#            @damaged_neighbor_col c.col 1 - :=
-#            @damaged_neighbor_position LEFT :=
-#        end
-#
-#        # -------------
-#        if visited_neighbors_count 2 = then
-#            # we have looped!
-#            if tiles_count expected_traces_count = then
-#                deallocate_visited[]
-#                "we have the whole loop!" println
-#                "counted: " print tiles_count putln
-#                "needed: " print expected_traces_count putln
-#                false return
-#            else
-#                "small loop" println
-#                "counted: " print tiles_count putln
-#                "needed: " print expected_traces_count putln
-#                true return
-#            end
-#
-#        elif visited_neighbors_count 1 = then
-#            # we hit a dead end or damaged
-#
-#            if damaged_neighbors_count 1 = then
-#                "we hit a new possible world" println
-#                #deallocate_visited[]
-#                #false return # ???
-#
-#                var n Cell in # neighbor
-#                sizeof(Cell) damaged_neighbor_row damaged_neighbor_col get_index_from_row_col sizeof(Cell) * Cells[] + @n memcopy
-#
-#                # |#
-#                # L.J
-#                # ###
-#
-#                    if damaged_neighbor_position ABOVE = then
-#
-#                        if
-#                            n.row n.col ABOVE  Cells[] neighbor_tile c.tile WITH_WILDCARD connect_above_below # us with above neighbor
-#                        then
-#                            @n.sym '|' :=
-#                            @n.tile VERTICAL :=
-#                            # TODO: recurse ...
-#                        end
-#                        
-#                        if
-#                            c.tile n.row n.col LEFT  Cells[] neighbor_tile WITH_WILDCARD connect_below_left # us with left to neighbor
-#                        then
-#                            @n.sym '7' :=
-#                            @n.tile TOP_RIGHT :=
-#                            # TODO: recurse ...
-#                        end
-#                        
-#                        if
-#                            c.tile n.row n.col RIGHT  Cells[] neighbor_tile WITH_WILDCARD connect_below_right # us with left to neighbor
-#                        then
-#                            @n.sym 'F' :=
-#                            @n.tile TOP_LEFT :=
-#                            # TODO: recurse ...
-#                        end
-#
-#                    elif damaged_neighbor_position BELOW = then
-#                        
-#                        if
-#                            c.tile n.row n.col BELOW  Cells[] neighbor_tile WITH_WILDCARD connect_above_below # us with above neighbor
-#                        then
-#                            @n.sym '|' :=
-#                            @n.tile VERTICAL :=
-#                            # TODO: recurse ...
-#                        end
-#                        
-#                        if
-#                            c.tile n.row n.col LEFT  Cells[] neighbor_tile WITH_WILDCARD connect_above_left # us with left to neighbor
-#                        then
-#                            @n.sym 'J' :=
-#                            @n.tile BOTTOM_RIGHT :=
-#                            # TODO: recurse ...
-#                        end
-#                        
-#                        if
-#                            c.tile n.row n.col RIGHT  Cells[] neighbor_tile WITH_WILDCARD connect_above_right # us with left to neighbor
-#                        then
-#                            @n.sym 'L' :=
-#                            @n.tile BOTTOM_LEFT :=
-#                            # TODO: recurse ...
-#                        end
-#
-#                    elif damaged_neighbor_position LEFT = then
-#                        
-#                        if
-#                            n.row n.col LEFT  Cells[] neighbor_tile c.tile WITH_WILDCARD connect_left_right # us with above neighbor
-#                        then
-#                            @n.sym '-' :=
-#                            @n.tile HORIZONTAL :=
-#                            # TODO: recurse ...
-#                        end
-#                        
-#                        if
-#                            n.row n.col ABOVE  Cells[] neighbor_tile c.tile WITH_WILDCARD connect_above_right # us with left to neighbor
-#                        then
-#                            @n.sym 'L' :=
-#                            @n.tile BOTTOM_LEFT :=
-#                            # TODO: recurse ...
-#                        end
-#                        
-#                        if
-#                            n.row n.col BELOW  Cells[] neighbor_tile c.tile WITH_WILDCARD connect_below_right # us with left to neighbor
-#                        then
-#                            @n.sym 'F' :=
-#                            @n.tile TOP_RIGHT :=
-#                            # TODO: recurse ...
-#                        end
-#                    
-#                    elif damaged_neighbor_position RIGHT = then
-#                        
-#                        if
-#                            c.tile n.row n.col RIGHT  Cells[] neighbor_tile WITH_WILDCARD connect_left_right # us with above neighbor
-#                        then
-#                            @n.sym '-' :=
-#                            @n.tile HORIZONTAL :=
-#                            # TODO: recurse ...
-#                        end
-#                        
-#                        if
-#                            n.row n.col ABOVE  Cells[] neighbor_tile c.tile WITH_WILDCARD connect_above_left # us with left to neighbor
-#                        then
-#                            @n.sym 'J' :=
-#                            @n.tile BOTTOM_RIGHT :=
-#                            # TODO: recurse ...
-#                        end
-#                        
-#                        if
-#                            n.row n.col BELOW  Cells[] neighbor_tile c.tile WITH_WILDCARD connect_below_left # us with left to neighbor
-#                        then
-#                            @n.sym '7' :=
-#                            @n.tile TOP_RIGHT :=
-#                            # TODO: recurse ...
-#                        end
-#
-#                    end
-#            #                      end new world test (recurse :'(
-#            # -----------------------------------------------------------------------------
-#
-#            elif damaged_neighbors_count 0 = then
-#                deallocate_visited[]
-#                "dead end, impossible world" println
-#                "counted: " print tiles_count putln
-#                false return
-#
-#            else
-#                "bug" println
-#                "neighbors damaged: " print damaged_neighbors_count putln
-#                1 exit
-#            end
-#        else
-#            "bug" println
-#            "visited neighbors count: " print visited_neighbors_count putln
-#            1 exit
-#        end
-#
-#    done
-#    
-#
-#end
-
-func trace ( start_row int , start_col int , cells[] ptr , original_visited[] ptr , visited[].count int )
-
-    #"-----------------------------------------" println
-    
-    #var visited[] ptr in @visited[] original_visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-    var visited[] ptr in @visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_allocate :=
-    var visited[].count int in @visited[].count 0 :=
+func makes_a_small_loop ( start_row int , start_col int , cells[] ptr )
 
     var c Cell in
     sizeof(Cell) start_row start_col get_index_from_row_col sizeof(Cell) * cells[] + @c memcopy
 
+    var visited[] ptr in @visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_allocate :=
+    var visited[].count int in @visited[].count 0 :=
+
     %define deallocate_visited[] visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_deallocate %end
-    %define deallocate_cells[] cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_deallocate %end
-    %define deallocate_cells[].clone cells[].clone INPUT_ROWS INPUT_COLS * sizeof(Cell) array_deallocate %end
 
     %define visit_current
         c.row c.col visited[] visited[].count visit
         @visited[].count inc
     %end
-   
+  
+    var can_connect_to_start bool in 
     var tiles_count int in @tiles_count 0 :=
 
     while true do
 
-        #1 @c.sym print " " print
-        #c.row put " " print c.col putln
+        @can_connect_to_start false :=
 
         @tiles_count inc
 
@@ -1075,7 +782,6 @@ func trace ( start_row int , start_col int , cells[] ptr , original_visited[] pt
         var damaged_neighbors_count int in @damaged_neighbors_count 0 :=
         var damaged_neighbor_row int in
         var damaged_neighbor_col int in
-        var damaged_neighbor_position int in
 
         # take one neighbor 
         var n_above.tile int in
@@ -1093,22 +799,15 @@ func trace ( start_row int , start_col int , cells[] ptr , original_visited[] pt
             n_above.tile DAMAGED != and 
             n_above.tile c.tile NO_WILDCARD connect_above_below and
         then
-            if c.row 1 - c.col visited[] visited[].count already_visited not then # visited?
+            if c.row 1 - start_row = c.col start_col = and then
+                @can_connect_to_start true :=
+            elif
+                c.row 1 - c.col visited[] visited[].count already_visited not 
+            then # visited?
                 visit_current
                 sizeof(Cell) c.row 1 - c.col get_index_from_row_col sizeof(Cell) * cells[] + @c memcopy
                 continue
-            else @visited_neighbors_count inc
             end
-        elif
-            n_above.tile c.tile WITH_WILDCARD connect_above_below
-            c.row 1 - c.col visited[] visited[].count already_visited not and
-            n_above.tile DAMAGED = and 
-        then
-
-            @damaged_neighbors_count inc
-            @damaged_neighbor_row c.row 1 - :=
-            @damaged_neighbor_col c.col     :=
-            @damaged_neighbor_position ABOVE :=
         end
 
         if 
@@ -1116,22 +815,15 @@ func trace ( start_row int , start_col int , cells[] ptr , original_visited[] pt
             n_below.tile DAMAGED != and 
             c.tile n_below.tile NO_WILDCARD connect_above_below and 
         then
-            if c.row 1 + c.col visited[] visited[].count already_visited not then # visited?
+            if c.row 1 + start_row = c.col start_col = and then
+                @can_connect_to_start true :=
+            elif
+                c.row 1 + c.col visited[] visited[].count already_visited not 
+            then # visited?
                 visit_current
                 sizeof(Cell) c.row 1 + c.col get_index_from_row_col sizeof(Cell) * cells[] + @c memcopy
                 continue
-            else @visited_neighbors_count inc
             end
-        elif
-            c.tile n_below.tile WITH_WILDCARD connect_above_below
-            c.row 1 + c.col visited[] visited[].count already_visited not and
-            n_below.tile DAMAGED = and 
-        then
-
-            @damaged_neighbors_count inc
-            @damaged_neighbor_row c.row 1 + :=
-            @damaged_neighbor_col c.col     :=
-            @damaged_neighbor_position BELOW :=
         end
 
         if 
@@ -1139,22 +831,15 @@ func trace ( start_row int , start_col int , cells[] ptr , original_visited[] pt
             n_right.tile DAMAGED != and 
             c.tile n_right.tile NO_WILDCARD connect_left_right  and 
         then
-            if c.row c.col 1 + visited[] visited[].count already_visited not then # visited?
+            if c.row start_row = c.col 1 + start_col = and then
+                @can_connect_to_start true :=
+            elif
+                c.row c.col 1 + visited[] visited[].count already_visited not 
+            then # visited?
                 visit_current
                 sizeof(Cell) c.row c.col 1 + get_index_from_row_col sizeof(Cell) * cells[] + @c memcopy
                 continue
-            else @visited_neighbors_count inc
             end
-        elif
-            c.tile n_right.tile WITH_WILDCARD connect_left_right
-            c.row c.col 1 + visited[] visited[].count already_visited not and
-            n_right.tile DAMAGED = and 
-        then
-
-            @damaged_neighbors_count inc
-            @damaged_neighbor_row c.row     :=
-            @damaged_neighbor_col c.col 1 + :=
-            @damaged_neighbor_position RIGHT :=
         end
 
         if 
@@ -1162,428 +847,441 @@ func trace ( start_row int , start_col int , cells[] ptr , original_visited[] pt
             n_left.tile  DAMAGED != and 
             n_left.tile c.tile  NO_WILDCARD connect_left_right  and 
         then
-            if c.row c.col 1 - visited[] visited[].count already_visited not then # visited?
+            if c.row start_row = c.col 1 - start_col = and then
+                @can_connect_to_start true :=
+            elif
+                c.row c.col 1 - visited[] visited[].count already_visited not 
+            then # visited?
                 visit_current
                 sizeof(Cell) c.row c.col 1 - get_index_from_row_col sizeof(Cell) * cells[] + @c memcopy
                 continue
-            else @visited_neighbors_count inc
             end
-        elif
-            n_left.tile c.tile  WITH_WILDCARD connect_left_right
-            c.row c.col 1 - visited[] visited[].count already_visited not and
-            n_left.tile DAMAGED = and 
+        end
+
+        if 
+            can_connect_to_start
+            tiles_count 2 > and
         then
 
-            @damaged_neighbors_count inc
-            @damaged_neighbor_row c.row     :=
-            @damaged_neighbor_col c.col 1 - :=
-            @damaged_neighbor_position LEFT :=
-        end
+            deallocate_visited[]
 
-        # -------------
-        if visited_neighbors_count 2 = then
-            # we have looped!
-            if tiles_count expected_traces_count = then
-                deallocate_visited[]
-                "we have the whole loop!" println
-                "counted: " print tiles_count putln
-                "needed: " print expected_traces_count putln
-
-                cells[] compute_microseconds2 put
-                0 exit
+            if tiles_count EXPECTED_TRACES_COUNT = then
+                #"we have the whole loop!" println
+                #"counted: " print tiles_count putln
+                #"needed: " print EXPECTED_TRACES_COUNT putln
                 false return
+
             else
                 #"small loop" println
-                "counted: " print tiles_count putln
-                #"needed: " print expected_traces_count putln
+                #"counted: " print tiles_count putln
+                #"needed: " print EXPECTED_TRACES_COUNT putln
                 true return
+
             end
-
-        elif visited_neighbors_count 1 = then
-            # we hit a dead end or damaged
-
-            if damaged_neighbors_count 0 = then
-                deallocate_visited[]
-                deallocate_cells[]
-                #"dead end, impossible world" println
-                #"counted: " print tiles_count putln
-                false return
-
-            elif damaged_neighbors_count 1 = then
-                #"we hit a new possible world" println
-                #"counted: " print tiles_count putln
-                #"needed: " print expected_traces_count putln
-
-                var n Cell in # neighbor
-                sizeof(Cell) damaged_neighbor_row damaged_neighbor_col get_index_from_row_col sizeof(Cell) * cells[] + @n memcopy
-
-                #"c = " print 1 @c.sym print " (" print c.row put " " print c.col put ")" println
-                #"n = " print 1 @n.sym print " (" print n.row put " " print n.col put ")" println
-
-                if n.tile DAMAGED != then
-                    "next should be a damaged" println
-                    "counted: " print tiles_count putln
-                    "needed: " print expected_traces_count putln
-
-                    false return
-                end
-
-                # |#
-                # L.J
-                # ###
-                var cells[].clone   ptr in
-                var visited[].clone ptr in
-
-                var returned bool in @returned false :=
-
-                    if damaged_neighbor_position ABOVE = then
-
-                        if
-                            n.row n.col ABOVE cells[] neighbor_tile c.tile WITH_WILDCARD connect_above_below # us with above neighbor
-                        then
-                            @n.sym '|' :=
-                            @n.tile VERTICAL :=
-
-                            # TODO: recurse ...
-                            # 1. clone cells[]
-                            # 2. insert neighbor
-                            # 3. clone visited[]
-                            # 4. recurse... but return what??? <<<<<<<<<<<<<<<<<< TODO
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-                        
-                        if
-                            c.tile n.row n.col LEFT cells[] neighbor_tile WITH_WILDCARD connect_below_left # us with left to neighbor
-                        then
-                            @n.sym '7' :=
-                            @n.tile TOP_RIGHT :=
-
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-                        
-                        if
-                            c.tile n.row n.col RIGHT cells[] neighbor_tile WITH_WILDCARD connect_below_right # us with left to neighbor
-                        then
-                            @n.sym 'F' :=
-                            @n.tile TOP_LEFT :=
-                            
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-
-                    elif damaged_neighbor_position BELOW = then
-
-                        if
-                            c.tile n.row n.col BELOW cells[] neighbor_tile WITH_WILDCARD connect_above_below # us with above neighbor
-                        then
-
-                            @n.sym '|' :=
-                            @n.tile VERTICAL :=
-                            
-                            #"doing this" println
-
-
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-                        
-                        if
-                            c.tile n.row n.col LEFT cells[] neighbor_tile WITH_WILDCARD connect_above_left # us with left to neighbor
-                        then
-
-                            @n.sym 'J' :=
-                            @n.tile BOTTOM_RIGHT :=
-
-                            #"doing that" println
-
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-                        
-                        if
-                            c.tile n.row n.col RIGHT cells[] neighbor_tile WITH_WILDCARD connect_above_right # us with left to neighbor
-                        then
-
-                            @n.sym 'L' :=
-                            @n.tile BOTTOM_LEFT :=
-                            
-                            #"and also that" println
-
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-
-                    elif damaged_neighbor_position LEFT = then
-                        
-                        if
-                            n.row n.col LEFT cells[] neighbor_tile c.tile WITH_WILDCARD connect_left_right # us with above neighbor
-                        then
-                            @n.sym '-' :=
-                            @n.tile HORIZONTAL :=
-
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-                        
-                        if
-                            n.row n.col ABOVE cells[] neighbor_tile c.tile WITH_WILDCARD connect_above_right # us with left to neighbor
-                        then
-                            @n.sym 'L' :=
-                            @n.tile BOTTOM_LEFT :=
-
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-                        
-                        if
-                            n.row n.col BELOW cells[] neighbor_tile c.tile WITH_WILDCARD connect_below_right # us with left to neighbor
-                        then
-                            @n.sym 'F' :=
-                            @n.tile TOP_LEFT :=
-
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-                    
-                    elif damaged_neighbor_position RIGHT = then
-                        
-                        if
-                            c.tile n.row n.col RIGHT cells[] neighbor_tile WITH_WILDCARD connect_left_right # us with above neighbor
-                        then
-                            @n.sym '-' :=
-                            @n.tile HORIZONTAL :=
-
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-                        
-                        if
-                            n.row n.col ABOVE cells[] neighbor_tile c.tile WITH_WILDCARD connect_above_left # us with left to neighbor
-                        then
-                            @n.sym 'J' :=
-                            @n.tile BOTTOM_RIGHT :=
-
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-                        
-                        if
-                            n.row n.col BELOW cells[] neighbor_tile c.tile WITH_WILDCARD connect_below_left # us with left to neighbor
-                        then
-                            @n.sym '7' :=
-                            @n.tile TOP_RIGHT :=
-
-                            @cells[].clone cells[] INPUT_ROWS INPUT_COLS * sizeof(Cell) array_clone :=
-                            #@visited[].clone visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_clone :=
-                            
-                            sizeof(Cell) @n n.row n.col get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy
-
-                            #n.row n.col cells[].clone visited[].clone visited[].count trace
-                            c.row c.col cells[].clone visited[] visited[].count trace
-                            #start_row start_col cells[].clone visited[].clone visited[].count trace
-                                returned or @returned =:
-
-                            if returned not then
-                                deallocate_cells[].clone
-                            end
-                        end
-
-                    else
-                        
-                        "hem" println
-
-
-                    end
-
-                    if returned false = then
-
-                        deallocate_visited[]
-                        deallocate_cells[]
-                    end
-                    returned return
-            #                      end new world test (recurse :'(
-            # -----------------------------------------------------------------------------
-
-            #else
-            #    "bug" println
-            #    "neighbors damaged: " print damaged_neighbors_count putln
-            #    1 exit
-            end
-
-        #else
-        #    "bug" println
-        #    "visited neighbors count: " print visited_neighbors_count putln
-        #    1 exit
         end
 
+        deallocate_visited[]
+        #"dead end" println
+        false return
+        
     done
-    
-    true
+
 end
 
-func compute_microseconds2 ( cells[] ptr )
-    var cell Cell in
-    var score int in @score 0 :=
+func eliminate_candidates ( i int , j int )
 
+    var cell Cell in
+
+    sizeof(Cell) i j get_index_from_row_col sizeof(Cell) * Cells[] + @cell memcopy
+
+    %define remove_candidate
+        sizeof(int) cell.candidates[].count 1 - sizeof(int) * cell.candidates[] + c sizeof(int) * cell.candidates[] + memcopy
+        @cell.candidates[].count dec
+        sizeof(Cell) @cell i j get_index_from_row_col sizeof(Cell) * Cells[] + memcopy
+        i j eliminate_candidates
+        return
+    %end
+
+    var candidate_tile int in # candidate tile
+    var c int in
+    @c 0 :=
+    while c cell.candidates[].count < do
+
+        sizeof(int) c sizeof(int) * cell.candidates[] + @candidate_tile memcopy
+
+        if   
+            i j LEFT   Cells[] neighbor_tile 
+            i j RIGHT  Cells[] neighbor_tile 
+            WITH_WILDCARD connect_left_right
+            candidate_tile HORIZONTAL = and
+            j 0 > and
+            j INPUT_COLS 1 - < and
+        then
+            # yes it connects... so candidate?
+
+            if i 0 > then
+                if 
+                    i 1 - j VERTICAL  is_tile
+                    i 1 - j TOP_RIGHT is_tile or
+                    i 1 - j TOP_LEFT  is_tile or
+                then
+                    remove_candidate
+                end
+            end
+            
+            if i INPUT_ROWS 1 - < then
+                if 
+                    i 1 + j VERTICAL     is_tile
+                    i 1 + j BOTTOM_RIGHT is_tile or
+                    i 1 + j BOTTOM_LEFT  is_tile or
+                then
+                    remove_candidate
+                end
+            end
+
+        elif 
+            i j ABOVE  Cells[] neighbor_tile 
+            i j BELOW  Cells[] neighbor_tile 
+            WITH_WILDCARD connect_above_below 
+            candidate_tile VERTICAL = and
+            i 0 > and
+            i INPUT_ROWS 1 - < and
+        then
+            # yes it connects... so candidate
+            if j 0 > then
+                if 
+                    i j 1 - HORIZONTAL  is_tile
+                    i j 1 - TOP_LEFT    is_tile or
+                    i j 1 - BOTTOM_LEFT is_tile or
+                then
+                    remove_candidate
+                end
+            end
+            
+            if j INPUT_COLS 1 - < then
+                if 
+                    i j 1 + HORIZONTAL   is_tile
+                    i j 1 + TOP_RIGHT    is_tile or
+                    i j 1 + BOTTOM_RIGHT is_tile or
+                then
+                    remove_candidate
+                end
+            end
+
+
+        elif 
+            i j ABOVE  Cells[] neighbor_tile 
+            i j LEFT   Cells[] neighbor_tile 
+            WITH_WILDCARD connect_above_left  
+            candidate_tile BOTTOM_RIGHT = and
+            i 0 > and
+            j 0 > and
+        then
+            # yes it connects... so candidate
+            if j INPUT_COLS 1 - < then
+                if 
+                    i j 1 + HORIZONTAL   is_tile
+                    i j 1 + TOP_RIGHT    is_tile or
+                    i j 1 + BOTTOM_RIGHT is_tile or
+                then
+                    remove_candidate
+                end
+            end
+
+            if i INPUT_ROWS 1 - < then
+                if 
+                    i 1 + j VERTICAL     is_tile
+                    i 1 + j BOTTOM_RIGHT is_tile or
+                    i 1 + j BOTTOM_LEFT  is_tile or
+                then
+                    remove_candidate
+                end
+            end
+            
+
+        elif 
+            i j ABOVE  Cells[] neighbor_tile 
+            i j RIGHT  Cells[] neighbor_tile 
+            WITH_WILDCARD connect_above_right 
+            candidate_tile BOTTOM_LEFT = and
+            i 0 > and
+            j INPUT_COLS 1 - < and
+        then
+            # yes it connects... so candidate
+            if j 0 > then
+                if 
+                    i j 1 - HORIZONTAL   is_tile
+                    i j 1 - TOP_LEFT     is_tile or
+                    i j 1 - BOTTOM_LEFT  is_tile or
+                then
+                    remove_candidate
+                end
+            end
+
+            if i INPUT_ROWS 1 - < then
+                if 
+                    i 1 + j VERTICAL     is_tile
+                    i 1 + j BOTTOM_RIGHT is_tile or
+                    i 1 + j BOTTOM_LEFT  is_tile or
+                then
+                    remove_candidate
+                end
+            end
+
+        elif 
+            i j BELOW  Cells[] neighbor_tile 
+            i j LEFT   Cells[] neighbor_tile 
+            WITH_WILDCARD connect_below_left  
+            candidate_tile TOP_RIGHT = and
+            i INPUT_ROWS 1 - < and
+            j 0 > and
+        then
+            # yes it connects... so candidate
+            if i 0 > then
+                if 
+                    i 1 - j VERTICAL  is_tile
+                    i 1 - j TOP_RIGHT is_tile or
+                    i 1 - j TOP_LEFT  is_tile or
+                then
+                    remove_candidate
+                end
+            end
+
+            if j INPUT_COLS 1 - < then
+                if 
+                    i j 1 + HORIZONTAL   is_tile
+                    i j 1 + TOP_RIGHT    is_tile or
+                    i j 1 + BOTTOM_RIGHT is_tile or
+                then
+                    remove_candidate
+                end
+            end
+
+
+        elif
+            i j BELOW  Cells[] neighbor_tile 
+            i j RIGHT  Cells[] neighbor_tile 
+            WITH_WILDCARD connect_below_right 
+            candidate_tile TOP_LEFT = and
+            i INPUT_ROWS 1 - < and
+            j INPUT_COLS 1 - < and
+        then
+            # yes it connects... so candidate
+            if i 0 > then
+                if 
+                    i 1 - j VERTICAL  is_tile
+                    i 1 - j TOP_RIGHT is_tile or
+                    i 1 - j TOP_LEFT  is_tile or
+                then
+                    remove_candidate
+                end
+            end
+
+            if j 0 > then
+                if 
+                    i j 1 - HORIZONTAL  is_tile
+                    i j 1 - TOP_LEFT    is_tile or
+                    i j 1 - BOTTOM_LEFT is_tile or
+                then
+                    remove_candidate
+                end
+            end
+
+        else
+            # no it does not connect: remove candidate and restart!
+            remove_candidate
+        end
+
+        @c inc
+    done
+
+    # if 2 candidates: try'em both and check if forms a small loop
+    var n Cell in # neighbour
+
+    var neighbor_connectable_candidates int in @neighbor_connectable_candidates 0 :=
+
+    if cell.candidates[].count 2 = then
+
+                %define grab_neighbor_and_check_for_loop
+
+                    sizeof(Cell) ni nj get_index_from_row_col sizeof(Cell) * Cells[] + @n memcopy
+                    
+                    # if we force one of those candidates, then check if we form a loop
+                    @neighbor_connectable_candidates 0 :=
+
+                    @d 0 :=
+                    while d n.candidates[].count < do
+
+                        sizeof(int) d sizeof(int) * n.candidates[] + @neighbor_candidate_tile memcopy
+                        
+                        @n.tile neighbor_candidate_tile :=
+                        sizeof(Cell) @n ni nj get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy # copy it in clone
+
+                        if  ni nj LEFT   cells[].clone neighbor_tile ni nj RIGHT  cells[].clone neighbor_tile NO_WILDCARD connect_left_right  neighbor_candidate_tile HORIZONTAL   = and then @neighbor_connectable_candidates inc end
+                        if  ni nj ABOVE  cells[].clone neighbor_tile ni nj BELOW  cells[].clone neighbor_tile NO_WILDCARD connect_above_below neighbor_candidate_tile VERTICAL     = and then @neighbor_connectable_candidates inc end
+                        if  ni nj ABOVE  cells[].clone neighbor_tile ni nj LEFT   cells[].clone neighbor_tile NO_WILDCARD connect_above_left  neighbor_candidate_tile BOTTOM_RIGHT = and then @neighbor_connectable_candidates inc end
+                        if  ni nj ABOVE  cells[].clone neighbor_tile ni nj RIGHT  cells[].clone neighbor_tile NO_WILDCARD connect_above_right neighbor_candidate_tile BOTTOM_LEFT  = and then @neighbor_connectable_candidates inc end
+                        if  ni nj BELOW  cells[].clone neighbor_tile ni nj LEFT   cells[].clone neighbor_tile NO_WILDCARD connect_below_left  neighbor_candidate_tile TOP_RIGHT    = and then @neighbor_connectable_candidates inc end
+                        if  ni nj BELOW  cells[].clone neighbor_tile ni nj RIGHT  cells[].clone neighbor_tile NO_WILDCARD connect_below_right neighbor_candidate_tile TOP_LEFT     = and then @neighbor_connectable_candidates inc end
+
+                        @d inc
+                    done
+                    
+                    # NOW ONLY IF THERE IS ONLY ONE WAY...
+                    if neighbor_connectable_candidates 1 = then
+                            
+                        @d 0 :=
+                        while d n.candidates[].count < do
+
+                            sizeof(int) d sizeof(int) * n.candidates[] + @neighbor_candidate_tile memcopy
+                            
+                            @n.tile neighbor_candidate_tile :=
+                            sizeof(Cell) @n ni nj get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy # copy it in clone
+
+                            if 
+                                ni nj LEFT   cells[].clone neighbor_tile ni nj RIGHT  cells[].clone neighbor_tile NO_WILDCARD connect_left_right  neighbor_candidate_tile HORIZONTAL   = and 
+                                ni nj ABOVE  cells[].clone neighbor_tile ni nj BELOW  cells[].clone neighbor_tile NO_WILDCARD connect_above_below neighbor_candidate_tile VERTICAL     = and or
+                                ni nj ABOVE  cells[].clone neighbor_tile ni nj LEFT   cells[].clone neighbor_tile NO_WILDCARD connect_above_left  neighbor_candidate_tile BOTTOM_RIGHT = and or
+                                ni nj ABOVE  cells[].clone neighbor_tile ni nj RIGHT  cells[].clone neighbor_tile NO_WILDCARD connect_above_right neighbor_candidate_tile BOTTOM_LEFT  = and or
+                                ni nj BELOW  cells[].clone neighbor_tile ni nj LEFT   cells[].clone neighbor_tile NO_WILDCARD connect_below_left  neighbor_candidate_tile TOP_RIGHT    = and or
+                                ni nj BELOW  cells[].clone neighbor_tile ni nj RIGHT  cells[].clone neighbor_tile NO_WILDCARD connect_below_right neighbor_candidate_tile TOP_LEFT     = and or
+                            then
+
+                                if ni nj cells[].clone makes_a_small_loop then 
+                                    # remove candidate
+
+                                    sizeof(int) cell.candidates[].count 1 - sizeof(int) * cell.candidates[] + c sizeof(int) * cell.candidates[] + memcopy
+                                    @cell.candidates[].count dec
+                                    sizeof(Cell) @cell i j get_index_from_row_col sizeof(Cell) * Cells[] + memcopy
+                                    return
+
+                                end
+
+                            end
+
+                            @d inc
+                        done
+                    end
+
+
+                %end
+
+        var cells[].clone ptr in 
+        var d int in # neighbor candidates iterator... such a mess
+        var ni int in # neighbor coordinates
+        var nj int in # neighbor coordinates
+        var neighbor_candidate_tile int in
+
+        @c 0 :=
+        while c cell.candidates[].count < do
+
+            @cells[].clone Cells[] Cells[].count sizeof(Cell) array_clone :=
+           
+            sizeof(int) c sizeof(int) * cell.candidates[] + @candidate_tile memcopy
+
+            @cell.tile candidate_tile :=
+            sizeof(Cell) @cell i j get_index_from_row_col sizeof(Cell) * cells[].clone + memcopy # copy it in clone
+
+
+            if 
+                i j LEFT cells[].clone neighbor_tile DAMAGED = 
+                i j LEFT cells[].clone neighbor_tile cell.tile WITH_WILDCARD connect_left_right and
+            then
+
+                @ni i     :=
+                @nj j 1 - :=
+               
+                grab_neighbor_and_check_for_loop
+
+            elif 
+                i j RIGHT cells[].clone neighbor_tile DAMAGED = 
+                cell.tile i j RIGHT cells[].clone neighbor_tile WITH_WILDCARD connect_left_right and
+            then
+                
+                @ni i     :=
+                @nj j 1 + :=
+               
+                grab_neighbor_and_check_for_loop
+
+            elif 
+                i j ABOVE cells[].clone neighbor_tile DAMAGED = 
+                i j ABOVE cells[].clone neighbor_tile cell.tile WITH_WILDCARD connect_above_below and
+            then
+                
+                @ni i 1 - :=
+                @nj j     :=
+               
+                grab_neighbor_and_check_for_loop
+
+            elif 
+                i j BELOW cells[].clone neighbor_tile DAMAGED = 
+                cell.tile i j ABOVE cells[].clone neighbor_tile WITH_WILDCARD connect_above_below and
+            then
+                
+                @ni i 1 + :=
+                @nj j     :=
+               
+                grab_neighbor_and_check_for_loop
+
+            end
+
+            @c inc
+        done
+    end
+end
+
+func repair
+
+    var repaired_something bool in
+    @repaired_something false :=
+
+    var cell Cell in
     var i int in
     var j int in
+    
     @i 0 :=
     while i INPUT_ROWS < do
+
         @j 0 :=
         while j INPUT_COLS < do
-            sizeof(Cell) i j get_index_from_row_col sizeof(Cell) * cells[] + @cell memcopy
 
-            var position_factor int in
-            @position_factor 1 1 cell.row * + 1000 cell.col * + :=
+            if i j is_damaged then
+                
+                i j eliminate_candidates
+                sizeof(Cell) i j get_index_from_row_col sizeof(Cell) * Cells[] + @cell memcopy
 
-            if cell.tile VERTICAL = then
-                @score score 2 position_factor * + :=
-            elif cell.tile HORIZONTAL = then
-                @score score 3 position_factor * + :=
-            elif cell.tile TOP_LEFT = then
-                @score score 5 position_factor * + :=
-            elif cell.tile TOP_RIGHT = then
-                @score score 7 position_factor * + :=
-            elif cell.tile BOTTOM_LEFT = then
-                @score score 11 position_factor * + :=
-            elif cell.tile BOTTOM_RIGHT = then
-                @score score 13 position_factor * + :=
+                if cell.candidates[].count 1 = then 
+                    @cell.tile sizeof(int) 0 * cell.candidates[] + m> :=
+                    sizeof(Cell) @cell i j get_index_from_row_col sizeof(Cell) * Cells[] + memcopy
+                    @repaired_something true :=
+                    break
+                    
+                end
+
+                
             end
 
             @j inc
         done
+
         @i inc
     done
-    score
+
+    if repaired_something then
+        repair
+    else
+        false
+    end
+
 end
 
 func part2
-#    0 0 deduce # from part1 # WARNING only uncomment if precomputed
 
-    # i know in my map row:0,col:1 is a valid point to start checking the loop
-    #var row_start int in @row_start 0 :=
-    #var col_start int in @col_start 1 :=
-    
-    var visited[] ptr in @visited[] INPUT_ROWS INPUT_COLS * sizeof(int) array_allocate :=
-
-    0 1 Cells[] visited[] 0 trace
+    while repair do done
+    #print_tiles
+    compute_microseconds put
 
 end
 
 "Part 1: " print part1 "\n" print
-#"Part 2: " print part2 "\n" print
-#expected_traces_count putln
+"Part 2: " print part2 "\n" print
