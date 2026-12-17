@@ -1,4 +1,4 @@
-#    +-------------------------------------------+
+##    +-------------------------------------------+
 #    | * Advent Of Code 2026 *                   |
 #    | * Day 10 *                                |
 #    +-------------------------------------------+
@@ -174,11 +174,12 @@ struct Cell
     field id int end
     field x  int end
     field y  int end
+    field distance_to_shelter int end # <<< new
     field occupied bool end
 end
 
 %define MAX_Cell_COUNT 100 100 * %end
-%define sizeof(Cell)          25 %end
+%define sizeof(Cell)          33 %end
 var Cells[]       ptr in @Cells[] MAX_Cell_COUNT sizeof(Cell) array_allocate :=
 var Cells[].count int in @Cells[].count 0 :=
 
@@ -218,19 +219,6 @@ func neighbors_array[].new
     MAX_NEIGHBORS_COUNT sizeof(Neighbor) array_allocate
 end
 
-struct Roundabout
-    field x int end 
-    field y int end
-    field neighbors[] ptr end
-    field neighbors[].count int end
-end
-%define MAX_ROUNDABOUTS_COUNT 200 %end
-%define sizeof(Roundabout) 32 %end
-
-func roundabouts_array[].new
-    MAX_ROUNDABOUTS_COUNT sizeof(Roundabout) array_allocate
-end
-
 struct Map
     field rows int end
     field cols int end
@@ -239,11 +227,9 @@ struct Map
     field robots[].count int end
     field shelters[] ptr end
     field shelters[].count int end
-    field roundabouts[] ptr end
-    field roundabouts[].count int end
 end
 %define MAX_MAPS_COUNT 6 %end
-%define sizeof(Map)   72 %end
+%define sizeof(Map)   56 %end
 var Maps[]       ptr in @Maps[] MAX_MAPS_COUNT sizeof(Map) array_allocate :=
 var Maps[].count int in @Maps[].count 0 :=
 
@@ -270,13 +256,9 @@ func parse_input ( input.len int , input.addr char ptr )
     var shelters[]       ptr in @shelters[] shelters_array[].new :=
     var shelters[].count int in @shelters[].count 0 :=
     
-    var roundabouts[]       ptr in @roundabouts[] roundabouts_array[].new :=
-    var roundabouts[].count int in @roundabouts[].count 0 :=
-
     var cell Cell in
     var robot Robot in
     var shelter Shelter in
-    #var roundabout Roundabout in
 
     # process each line...
     while input.len 0 > do
@@ -291,18 +273,11 @@ func parse_input ( input.len int , input.addr char ptr )
                 @map.robots[].count robots[].count :=
                 @map.shelters[] shelters[] :=
                 @map.shelters[].count shelters[].count :=
-                @map.roundabouts[] roundabouts[] :=
-                @map.roundabouts[].count roundabouts[].count :=
 
                 # copy to maps
                 sizeof(Map) @map Maps[].count sizeof(Map) * Maps[] + memcopy
                 @Maps[].count inc
                 
-                "storing new map" println
-                INPUT_ROWS put "x" print INPUT_COLS putln
-                robots[].count put " robots" println
-                shelters[].count put " shelters" println
-
                 # create new cells array , roundabout ...
                 @cells[] MAX_Cell_COUNT sizeof(Cell) array_allocate :=
                 @cells[].count 0 :=
@@ -313,9 +288,6 @@ func parse_input ( input.len int , input.addr char ptr )
                 @shelters[] shelters_array[].new :=
                 @shelters[].count 0 :=
         
-                @roundabouts[] roundabouts_array[].new :=
-                @roundabouts[].count 0 :=
-                
                 # go to next map
                 @input.addr input.addr 1 + :=
                 @input.len  input.len  1 - :=
@@ -328,8 +300,6 @@ func parse_input ( input.len int , input.addr char ptr )
 
         input.len input.addr chomp_line @line.addr =: @line.len =:
 
-        "line: <" print line.len line.addr print ">" println
-
         if line.len 0 = then 
 
                 var map Map in 
@@ -340,17 +310,10 @@ func parse_input ( input.len int , input.addr char ptr )
                 @map.robots[].count robots[].count :=
                 @map.shelters[] shelters[] :=
                 @map.shelters[].count shelters[].count :=
-                @map.roundabouts[] roundabouts[] :=
-                @map.roundabouts[].count roundabouts[].count :=
 
                 # copy to maps
                 sizeof(Map) @map Maps[].count sizeof(Map) * Maps[] + memcopy
                 @Maps[].count inc
-
-                "storing new map" println
-                INPUT_ROWS put "x" print INPUT_COLS putln
-                robots[].count put " robots" println
-                shelters[].count put " shelters" println
 
             break
         end
@@ -378,12 +341,7 @@ func parse_input ( input.len int , input.addr char ptr )
 
             %define print_word "<" print word.len word.addr print ">\n" print %end
 
-            #if word.len 0 = then 
-            #    break 
-            #end
-
             get_next_word
-            #print_word
             
             while word.len 0 > do
 
@@ -427,13 +385,6 @@ func parse_input ( input.len int , input.addr char ptr )
                 @line.len dec
             done
 
-
-            #if line.addr as_char '\n' = then
-            #    @line.addr inc
-            #    @line.len dec
-            #    break
-            #end
-
         done
 
         @INPUT_ROWS inc
@@ -457,8 +408,6 @@ end
 "../inputs/10.txt"
 #"../inputs/sample-10.txt"
 slurp_input_file
-
-"------------------------------------------------------------" println
 
 var part1_res int in
 var part2_res int in
@@ -496,17 +445,6 @@ func print_shelters ( shelters[] ptr , shelters[].count int )
     done
 end
 
-func print_roundabouts ( roundabouts[] ptr , roundabouts[].count int )
-    var roundabout Roundabout in
-    var i int in
-    @i 0 :=
-    while i roundabouts[].count < do
-        @roundabout i sizeof(Roundabout) roundabouts[] get
-        "[" print i put "] Roundabout: x=" print roundabout.x put ", y=" print roundabout.y putln
-        @i inc
-    done
-end
-
 func get_index ( row int , col int , map_cols int )
     row map_cols * col + 
 end
@@ -525,6 +463,7 @@ func print_map ( map_index int )
             sizeof(Cell) i j map.cols get_index sizeof(Cell) * map.grid[] + @cell memcopy
             if cell.id PATH = then
                 "." print
+                #cell.distance_to_shelter put
             elif cell.id CRYSTAL = then
                 "#" print
             elif cell.id ROBOT   = then
@@ -540,7 +479,6 @@ func print_map ( map_index int )
     
     map.robots[] map.robots[].count print_robots
     map.shelters[] map.shelters[].count print_shelters
-    map.roundabouts[] map.roundabouts[].count print_roundabouts
 
 end
 
@@ -553,7 +491,6 @@ func print_maps
         @i inc
     done
 end
-
 
 func is_an_intersection ( x int , y int , rows int , cols int , grid[] ptr )
     var c Cell in
@@ -588,65 +525,6 @@ func is_an_intersection ( x int , y int , rows int , cols int , grid[] ptr )
     count 3 >= # bool
 end
 
-func get_roundabouts ( map0 ptr )
-
-    var map Map in
-    sizeof(Map) map0 @map memcopy
-
-    var c Cell in
-    var c.index int in # in array
-    var i int in
-    var j int in
-
-    var roundabout Roundabout in
-
-    @i 0 :=
-    while i map.rows < do
-        @j 0 :=
-        while j map.cols < do
-            @c.index i j map.cols get_index :=
-            @c c.index sizeof(Cell) map.grid[] get 
-            
-            # if not a crystal
-            if c.id CRYSTAL != then
-                # for each neighbor, check if walkable
-                if c.x c.y map.rows map.cols map.grid[] is_an_intersection then
-                    # it is a roundabout
-                    @roundabout.x c.x :=
-                    @roundabout.y c.y :=
-                    @roundabout.neighbors[] neighbors_array[].new :=
-                    @roundabout.neighbors[].count 0 :=
-
-                    @roundabout map.roundabouts[].count sizeof(Roundabout) map.roundabouts[] push
-                    @map.roundabouts[].count inc
-                end
-            end
-
-            @j inc
-        done
-        @i inc
-    done
-    
-    sizeof(Map) @map map0 memcopy
-end
-
-func populate_roundabouts
-    # for each map, get roundabouts... 
-    var map Map in
-    var i int in
-    @i 0 :=
-    while i Maps[].count < do
-        @map i sizeof(Map) Maps[] get
-        @map get_roundabouts
-        sizeof(Map) @map i sizeof(Map) * Maps[] + memcopy
-        @i inc
-    done
-
-    # ... and get roundabouts neighbors/distance
-    # TODO ????????????????
-
-end
-
 #--------------------------------------------------
 
 enum # directions
@@ -664,13 +542,12 @@ struct Queue_Element
     field score int end
 end
 %define sizeof(Queue_Element) 32 %end
-%define MAX_QUEUE_COUNT 10000 %end
+%define MAX_QUEUE_COUNT 1000000 %end
 
 func can_go ( x int , y int , direction int , map.cols int , grid[] ptr )
     var c Cell in
     var index int in
 
-    # up
     if   direction UP    = then @index x 1 - y map.cols get_index :=
     elif direction DOWN  = then @index x 1 + y map.cols get_index :=
     elif direction RIGHT = then @index x y 1 + map.cols get_index :=
@@ -678,12 +555,6 @@ func can_go ( x int , y int , direction int , map.cols int , grid[] ptr )
     end
 
     sizeof(Cell) index sizeof(Cell) * grid[] + @c memcopy
-
-    #if c.id PATH =
-    #   c.id SHELTER = c.occupied false = and or
-    #then true
-    #else false
-    #end
 
     #test (works on inputs)
     if c.id CRYSTAL !=
@@ -711,12 +582,12 @@ end
 var Visited_P1[]       ptr in @Visited_P1[] MAX_QUEUE_COUNT sizeof(Visited_P1) array_allocate :=
 var Visited_P1[].count int in @Visited_P1[].count 0 :=
 
-func already_visited_p1 ( index int , direction int )
+func already_visited_p1 ( index int , direction int , visited[] ptr , visited[].count int )
     var v Visited_P1 in
     var i int in
     @i 0 :=
-    while i Visited_P1[].count < do
-        @v i sizeof(Visited_P1) Visited_P1[] get
+    while i visited[].count < do
+        @v i sizeof(Visited_P1) visited[] get
         if v.index index = v.direction direction = and then
             true
             return
@@ -726,12 +597,11 @@ func already_visited_p1 ( index int , direction int )
     false
 end
 
-func visit_p1 ( index int , direction int )
+func visit_p1 ( index int , direction int , visited[] ptr , visited[].count int )
     var v Visited_P1 in
     @v.index index :=
     @v.direction direction :=
-    @v Visited_P1[].count sizeof(Visited_P1) Visited_P1[] push
-    @Visited_P1[].count inc
+    @v visited[].count sizeof(Visited_P1) visited[] push
 end
 
 func go_to_closest_shelter ( robot0 ptr , map0 ptr )
@@ -762,22 +632,18 @@ func go_to_closest_shelter ( robot0 ptr , map0 ptr )
 
     while queue[].count 0 > do
 
-        # queue pop
         @e queue[].cursor sizeof(Queue_Element) queue[] get
         @queue[].count  dec
         @queue[].cursor inc
 
-        #"x:" print e.x put ", y:" print e.y putln
-
-        if e.x e.y map.cols get_index e.direction already_visited_p1 then
-            #"already seen" println
+        if e.x e.y map.cols get_index e.direction Visited_P1[] Visited_P1[].count already_visited_p1 then
             continue
         else
-           e.x e.y map.cols get_index e.direction visit_p1
+           e.x e.y map.cols get_index e.direction Visited_P1[] Visited_P1[].count visit_p1
+           @Visited_P1[].count inc
         end
 
         if e.x e.y e.direction map.cols map.grid[] is_unoccupied_shelter then
-            #"Found a shelter for robot with steps = " print e.score putln
             break
         end
 
@@ -788,7 +654,6 @@ func go_to_closest_shelter ( robot0 ptr , map0 ptr )
             @ne.score        e.score 1 + :=
             @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
             @queue[].count inc
-            #"can go UP to x=" print ne.x put ",y=" print ne.y putln
         end
         
         if e.x e.y DOWN map.cols map.grid[] can_go then
@@ -798,7 +663,6 @@ func go_to_closest_shelter ( robot0 ptr , map0 ptr )
             @ne.score        e.score 1 + :=
             @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
             @queue[].count inc
-            #"can go DOWN to x=" print ne.x put ",y=" print ne.y putln
         end
         
         if e.x e.y RIGHT map.cols map.grid[] can_go then
@@ -808,7 +672,6 @@ func go_to_closest_shelter ( robot0 ptr , map0 ptr )
             @ne.score        e.score 1 + :=
             @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
             @queue[].count inc
-            #"can go RIGHT to x=" print ne.x put ",y=" print ne.y putln
         end
         
         if e.x e.y LEFT map.cols map.grid[] can_go then
@@ -818,14 +681,10 @@ func go_to_closest_shelter ( robot0 ptr , map0 ptr )
             @ne.score        e.score 1 + :=
             @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
             @queue[].count inc
-            #"can go LEFT to x=" print ne.x put ",y=" print ne.y putln
         end
     
     done
 
-    # TODO: say this shelter is occupied for the next robots
-
-    # we put shelter.x shelter.y e.score for calling function to grab'em
     e.x e.y e.score
 
 end
@@ -857,11 +716,580 @@ func solve_map ( map0 ptr )
     
 end
 
+# ------------------------------------------------------------
+
+func already_visited_scoring ( index int , visited[] ptr , visited[].count int )
+    var v Visited_P1 in
+    var i int in
+    @i 0 :=
+    while i visited[].count < do
+        @v i sizeof(Visited_P1) visited[] get
+        if v.index index = then
+            true
+            return
+        end
+        @i inc
+    done
+    false
+end
+
+func visit_scoring ( index int , visited[] ptr , visited[].count int )
+    var v Visited_P1 in
+    @v.index index :=
+    @v visited[].count sizeof(Visited_P1) visited[] push
+end
+
+func compute_distances ( shelter0 ptr , map0 ptr )
+
+    var map     Map     in sizeof(Map)     map0     @map     memcopy
+    var shelter Shelter in sizeof(Shelter) shelter0 @shelter memcopy
+    # - - - - - - - - - - - - - - - - - - - - - - - - - -
+    # the visits 
+    # (index, direction)
+    var visited[]       ptr in @visited[] MAX_QUEUE_COUNT sizeof(Visited_P1) array_allocate :=
+    var visited[].count int in @visited[].count 0 :=
+    # - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+    var queue[]        ptr in @queue[] MAX_QUEUE_COUNT sizeof(Queue_Element) array_allocate :=
+    var queue[].count  int in @queue[].count  0 :=
+    var queue[].cursor int in @queue[].cursor 0 :=
+    
+    var ne Queue_Element in
+
+    var e Queue_Element in
+        @e.x shelter.x      :=
+        @e.y shelter.y      :=
+        @e.direction NONE :=
+        @e.score 0        :=
+
+    @e queue[].count sizeof(Queue_Element) queue[] push
+    @queue[].count inc
+
+    while queue[].count 0 > do
+
+        # queue pop
+        @e queue[].cursor sizeof(Queue_Element) queue[] get
+        @queue[].count  dec
+        @queue[].cursor inc
+
+        if e.x e.y map.cols get_index visited[] visited[].count already_visited_scoring then
+            continue
+        else
+            e.x e.y map.cols get_index visited[] visited[].count visit_scoring
+            @visited[].count inc
+            # importantly: label map cells with that score!!!!
+            var cell Cell in
+            @cell e.x e.y map.cols get_index sizeof(Cell) map.grid[] get
+            @cell.distance_to_shelter e.score :=
+            @cell e.x e.y map.cols get_index sizeof(Cell) map.grid[] push
+
+        end
+
+        if e.x e.y UP map.cols map.grid[] can_go then
+            @ne.x            e.x 1 -     :=
+            @ne.y            e.y         :=
+            @ne.direction    UP          :=
+            @ne.score        e.score 1 + :=
+            @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+        end
+        
+        if e.x e.y DOWN map.cols map.grid[] can_go then
+            @ne.x            e.x 1 +     :=
+            @ne.y            e.y         :=
+            @ne.direction    DOWN        :=
+            @ne.score        e.score 1 + :=
+            @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+        end
+        
+        if e.x e.y RIGHT map.cols map.grid[] can_go then
+            @ne.x            e.x         :=
+            @ne.y            e.y 1 +     :=
+            @ne.direction    RIGHT       :=
+            @ne.score        e.score 1 + :=
+            @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+        end
+        
+        if e.x e.y LEFT map.cols map.grid[] can_go then
+            @ne.x            e.x         :=
+            @ne.y            e.y 1 -     :=
+            @ne.direction    LEFT        :=
+            @ne.score        e.score 1 + :=
+            @ne queue[].cursor queue[].count + sizeof(Queue_Element) queue[] push
+            @queue[].count inc
+        end
+
+    done
+
+end
+
+func compute_distances_from_shelters
+    var i int in
+    var j int in
+    var map Map in
+    var shelter Shelter in
+    @i 0 :=
+    while i Maps[].count < do
+        @map i sizeof(Map) Maps[] get
+        @j 0 :=
+        while j map.shelters[].count < do
+            @shelter j sizeof(Shelter) map.shelters[] get
+            @shelter @map compute_distances
+            @j inc
+        done
+        @i inc
+    done
+end
+
+#-------------------------------------------------------------
+
+struct Visited_P2 # part1
+    field robots[] ptr end
+    field distance int end
+    field score int end
+end
+%define sizeof(Visited_P2) 24 %end
+
+var Visited_P2[]       ptr in @Visited_P2[] MAX_QUEUE_COUNT sizeof(Visited_P2) array_allocate :=
+var Visited_P2[].count int in @Visited_P2[].count 0 :=
+
+struct Queue_Element_P2
+    field robots[] ptr end
+    field score int end
+    field steps int end
+end
+%define sizeof(Queue_Element_P2) 24 %end
+
+# ------------------------ priority queue tools  yes... we try
+func parent      ( index int ) index 1 - 2 / end
+func left_child  ( index int ) 2 index * 1 + end
+func right_child ( index int ) 2 index * 2 + end
+
+func insert ( elem0 Queue_Element_P2 ptr , queue[] ptr , queue[].count int ptr )
+    
+    var elem Queue_Element_P2 in
+    sizeof(Queue_Element_P2) elem0 @elem memcopy
+
+    # NOTE: pass queue[].coiunt as a pointer (e.g. @queue[].count)
+    var new_count int in
+    @new_count 0 sizeof(int) queue[].count get
+
+    @elem new_count sizeof(Queue_Element_P2) queue[] push 
+
+    @new_count inc
+    @new_count 0 sizeof(int) queue[].count push
+
+    new_count 1 - queue[] heapify_up
+end
+
+func heapify_up ( index int , queue[] ptr )
+    var e0 Queue_Element_P2 in
+    var e1 Queue_Element_P2 in
+
+    while index 0 != do
+        @e0 index        sizeof(Queue_Element_P2) queue[] get
+        @e1 index parent sizeof(Queue_Element_P2) queue[] get
+
+        if e1.score e0.score < then
+            break
+        elif e1.score e0.score = then
+            if 
+                e0.score e0.steps - 
+                e1.score e1.steps - >
+            then
+                break
+            end
+        end
+
+        # else swap'em in the queue ....
+        @e0 index parent sizeof(Queue_Element_P2) queue[] push
+        @e1 index        sizeof(Queue_Element_P2) queue[] push
+
+        # .. and update index
+        @index index parent :=
+    done
+end
+
+func extract_max ( queue[] ptr , queue[].count int ptr )
+    # decrement count if ok
+    var count int in 
+    @count 0 sizeof(int) queue[].count get
+    if count 0 = then return end
+    @count dec
+    @count 0 sizeof(int) queue[].count push
+  
+    # swap first with last
+    sizeof(Queue_Element_P2) count * queue[] + 0 sizeof(Queue_Element_P2) queue[] push
+    0 queue[] count heapify_down 
+
+end
+
+func heapify_down ( index int , queue[] ptr , queue[].count int )
+    var largest_index int in
+    @largest_index index :=
+
+    var current Queue_Element_P2 in
+    var largest Queue_Element_P2 in
+    var left    Queue_Element_P2 in
+    var right   Queue_Element_P2 in
+    var swap    Queue_Element_P2 in
+
+    while true do
+        @current largest_index sizeof(Queue_Element_P2) queue[] get
+        @largest largest_index sizeof(Queue_Element_P2) queue[] get
+
+        if index left_child queue[].count < then
+            @left  index left_child sizeof(Queue_Element_P2) queue[] get
+            if left.score largest.score < then
+                @largest_index index left_child :=
+                @largest largest_index sizeof(Queue_Element_P2) queue[] get
+            elif left.score largest.score = then
+
+                if
+                    left.score left.steps -
+                    largest.score largest.steps - <
+                then
+                    @largest_index index left_child :=
+                    @largest largest_index sizeof(Queue_Element_P2) queue[] get
+                end
+                
+            end
+        end
+        
+        if index right_child queue[].count < then
+            @right index right_child sizeof(Queue_Element_P2) queue[] get
+            if right.score largest.score < then
+                @largest_index index right_child :=
+                @largest largest_index sizeof(Queue_Element_P2) queue[] get
+            elif right.score largest.score = then
+
+                if
+                    right.score right.steps -
+                    largest.score largest.steps - <
+                then
+                    @largest_index index right_child :=
+                    @largest largest_index sizeof(Queue_Element_P2) queue[] get
+                end
+            end
+        end
+
+        if largest_index index != then
+            # swap index largest
+            @swap    largest_index sizeof(Queue_Element_P2) queue[] get
+            @swap    index   sizeof(Queue_Element_P2) queue[] push
+            @current largest_index sizeof(Queue_Element_P2) queue[] push
+            
+            @index largest_index :=
+        else
+            break
+        end
+        
+    done
+end
+
+# max non-leaf item =  n//2 - 1
+func max_non_leaf ( n int ) n 2 / 1 - end # returns index
+
+func heapify ( array[] ptr , array[].count int )
+    # given a non heapifyied array transform it
+    # grab max non leaf node and preform heapify down up to the root to each of these nodes
+    
+    var i int in
+    @i array[].count max_non_leaf :=
+
+    while i 0 >= do
+        i array[] array[].count heapify_down
+        @i dec 
+    done
+
+end
+
+func print_queue ( queue[] ptr , nb_elems int )
+    var i int in @i 0 :=
+    var elem Queue_Element_P2 in
+    while i nb_elems < do
+        @elem i sizeof(Queue_Element_P2) queue[] get
+        #elem.value put " " print
+        elem.score put " " print
+        @i inc
+    done
+    "\n-------------" println
+end
+
+# -------------------------------------------------- hashmap toolbox (yes ....)
+
+%define MAX_DICTIONARY_SIZE     16777259 %end # MUST be a prime
+%define HASH_PRIME 7777283 %end # MUST be a prime
+
+if HASH_PRIME MAX_DICTIONARY_SIZE >= then
+    "[!] HASH_PRIME must be less than MAX_DICTIONARY_SIZE" print
+    1 exit
+end
+
+struct Bucket # bucket of the hashmap
+    field free         int end # better in integer to avoid C padding if bool
+    field key          ptr end # key is a ptr to a tuple of robots
+    field value        int end # the value is the best distance known for those robots to the goal
+end
+%define sizeof(Bucket.free)   8 %end
+%define sizeof(Bucket.key)    8 %end # key
+%define sizeof(Bucket.value)  8 %end # value
+%define sizeof(Bucket)
+    sizeof(Bucket.free)
+    sizeof(Bucket.key)   +
+    sizeof(Bucket.value) +
+%end
+
+# Hashmap is an array of buckets
+var H[] ptr in @H[] MAX_DICTIONARY_SIZE sizeof(Bucket) array_allocate :=
+var H[].count int in @H[].count 0 :=
+
+func hash ( v int )
+    HASH_PRIME v HASH_PRIME mod -
+end
+
+func hash_tuple ( key ptr , key.count int )
+
+    # https://github.com/python/cpython/blob/3.7/Objects/tupleobject.c#L348
+    var x int in
+    var y int in
+    var mult int in
+
+    @x    3430008 := # 0x345678 unsigned long
+    @mult 1000003 := # _PyHASH_MULTIPLIER = 1_000_003
+
+    var i int in
+    @i key.count sizeof(Robot) * := # for tuple of 4 robots => 16 integers
+
+    while i 0 > do
+        @i dec
+        
+        @y i sizeof(int) * key + m> hash :=
+
+        if y 0 1 - = then
+            y return
+        end
+
+        @x x y bitwise_xor mult * :=
+        @mult mult 82520 key.count 2 * +  + :=
+        
+    done
+
+    @x x 97531 + :=
+
+    if x 0 1 - = then
+        0 2 - return
+    end
+
+    x MAX_DICTIONARY_SIZE mod MAX_DICTIONARY_SIZE + MAX_DICTIONARY_SIZE mod return # < avoid negative index!!
+end
+
+func H[].insert ( key ptr , key.count int , value int )
+    var H[bucket_index] int in 
+        @H[bucket_index] key key.count hash_tuple := # we hash the tuple ha
+
+    var H[bucket_index].init int in
+        @H[bucket_index].init H[bucket_index] :=
+
+    var bucket Bucket in
+        @bucket H[bucket_index] sizeof(Bucket) H[] get
+
+    var step int in
+        @step 1 H[bucket_index].init hash MAX_DICTIONARY_SIZE 1 - mod + :=
+
+    var lookups int in
+    @lookups 0 :=
+    while 
+        bucket.free 1 =
+        lookups MAX_DICTIONARY_SIZE < and
+    do
+        if sizeof(Robot) key.count * key bucket.key memcmp then break end # if same, replace in place
+
+        # we need to solve collision
+        @H[bucket_index] H[bucket_index] lookups step * + MAX_DICTIONARY_SIZE mod :=
+
+        @bucket H[bucket_index] sizeof(Bucket) H[] get
+        @lookups inc
+    done
+
+    @bucket.free  1     :=
+    @bucket.key   key   :=
+    @bucket.value value :=
+
+    @bucket H[bucket_index] sizeof(Bucket) H[] push
+    @H[].count H[].count 1 + :=
+end
+
+func H[].get ( key ptr , key.count int ) # key is robots[] pointer
+
+    var H[bucket_index] int in 
+        @H[bucket_index] key key.count hash_tuple := # we hash the tuple ha
+    
+    var H[bucket_index].init int in
+        @H[bucket_index].init H[bucket_index] :=
+
+    var found  bool in @found false :=
+    var lookups int in @lookups 0 :=
+
+    var bucket Bucket in
+        @bucket H[bucket_index] sizeof(Bucket) H[] get
+    
+    var step int in
+        @step 1 H[bucket_index].init hash MAX_DICTIONARY_SIZE 1 - mod + :=
+
+    while 
+        bucket.free 1 =
+        lookups MAX_DICTIONARY_SIZE < and
+    do
+
+        if sizeof(Robot) key.count * key bucket.key memcmp then
+            @found true :=
+            break
+        else
+            # double hashing addressing
+            @H[bucket_index] H[bucket_index] lookups step * + MAX_DICTIONARY_SIZE mod :=
+        end
+
+        @bucket H[bucket_index] sizeof(Bucket) H[] get
+        @lookups inc
+    done
+
+    if found false = then
+        0 1 -
+    else
+        bucket.value
+    end
+end
+
+# --------------------------------------------------
+
+func solve_map_part2 ( map0 ptr )
+
+    @Visited_P2[].count 0 :=
+    @H[].count 0 :=
+
+    var map Map in
+    sizeof(Map) map0 @map memcopy
+
+    var cell Cell in
+
+    var direction int in
+    var robot Robot in
+    var i int in
+            
+    var next_robots[] ptr in
+    @next_robots[] map.robots[].count sizeof(Robot) array_allocate :=
+
+    #--------------------------
+
+    var iterations int in @iterations 0 :=
+
+    var queue[] ptr in @queue[] MAX_QUEUE_COUNT sizeof(Queue_Element_P2) array_allocate :=
+    var queue[].count  int in @queue[].count  0 :=
+    
+    var e Queue_Element_P2 in
+        @e.robots[] map.robots[] map.robots[].count sizeof(Robot) array_clone :=
+        @e.score 0 :=
+        @e.steps 0 :=
+        
+        @e queue[] @queue[].count insert
+
+    var ne Queue_Element_P2 in
+
+    queue[] queue[].count heapify # <<< useless, but just to remember we use our PQ functions below
+
+    while queue[].count 0 > do
+       
+        @e 0 sizeof(Queue_Element_P2) queue[] get
+        queue[] @queue[].count extract_max # remove the popped best candidate from PQ
+
+        @iterations inc
+
+        var known_distance int in
+        @known_distance e.robots[] map.robots[].count H[].get :=
+
+        if 
+            known_distance 0 < 
+            known_distance e.steps > or
+        then
+            e.robots[] map.robots[].count e.steps H[].insert # insert/refresh
+        else
+            continue
+        end
+
+        var one_moved bool in
+        var nx int in
+        var ny int in
+
+        @direction UP := # from UP to RIGHT
+        while direction RIGHT <= do
+
+            @one_moved false :=
+
+            var furthest_robot int in 
+            @furthest_robot 0 :=
+            
+            @i 0 :=
+            while i map.robots[].count < do
+
+                @robot i sizeof(Robot) e.robots[] get
+
+                    # next coordinates
+                    if   direction UP    = then sizeof(Cell) robot.x 1 - robot.y map.cols get_index sizeof(Cell) * map.grid[] + @cell memcopy
+                    elif direction DOWN  = then sizeof(Cell) robot.x 1 + robot.y map.cols get_index sizeof(Cell) * map.grid[] + @cell memcopy
+                    elif direction RIGHT = then sizeof(Cell) robot.x robot.y 1 + map.cols get_index sizeof(Cell) * map.grid[] + @cell memcopy
+                    elif direction LEFT  = then sizeof(Cell) robot.x robot.y 1 - map.cols get_index sizeof(Cell) * map.grid[] + @cell memcopy
+                    end
+                
+                    if cell.id CRYSTAL != then 
+                
+                        cell.x cell.y
+                            @robot.y =:
+                            @robot.x =:
+                
+                        @one_moved true :=
+                
+                    end
+                
+                @robot i sizeof(Robot) next_robots[] push
+                
+                @cell robot.x robot.y map.cols get_index sizeof(Cell) map.grid[] get
+
+                if cell.distance_to_shelter furthest_robot > then
+                    @furthest_robot cell.distance_to_shelter :=
+                end
+
+                @i inc
+            done
+
+            if one_moved then
+
+                @ne.robots[] next_robots[] map.robots[].count sizeof(Robot) array_clone :=
+                @ne.score e.steps 1 + furthest_robot + :=
+                @ne.steps e.steps 1 + :=
+
+                if furthest_robot 0 = then # goal for all
+                    ne.steps
+                    return
+                end
+
+
+                @ne queue[] @queue[].count insert
+
+            end
+
+            @direction inc
+
+        done
+
+    done
+
+end
+
 func part1
    
-    #Maps[].count putln
-    #print_maps
-
     var score int in
     @score 1 :=
 
@@ -878,270 +1306,11 @@ func part1
     score
 end
 
-#-------------------------------------------------------------
-
-# Every robot can be linked to its shelter location (TODO)
-# Select the move that tends to make them closer to their
-# respective shelter.
-# So, for each direction (UP, DOWN, LEFT, RIGHT) applied to
-# EVERY robot, compute their novel distance to their shelter
-# and select the direction that make the robots as a whole
-# closer to their destination.
-
-func coordinates_if_go ( x int , y int , direction int , map.cols int , grid[] ptr )
-    var c Cell in
-    var index int in
-
-    if   direction UP    = then @index x 1 - y map.cols get_index :=
-    elif direction DOWN  = then @index x 1 + y map.cols get_index :=
-    elif direction RIGHT = then @index x y 1 + map.cols get_index :=
-    elif direction LEFT  = then @index x y 1 - map.cols get_index :=
-    end
-
-    sizeof(Cell) index sizeof(Cell) * grid[] + @c memcopy
-
-
-    if c.id CRYSTAL != then 
-
-        c.x c.y
-
-    else
-        x y
-    end
-end
-
-func all_robots_in_shelter ( map.robots[] ptr , map.robots[].count int )
-    var robot Robot in
-    var i int in
-    @i 0 :=
-    while i map.robots[].count < do
-        @robot i sizeof(Robot) map.robots[] get
-        if 
-            robot.x robot.shelter.x != 
-            robot.y robot.shelter.y != or 
-        then
-            false return
-        end
-        @i inc
-    done
-    true
-end
-
-struct Visited_P2 # part1
-    field robots[] ptr end
-    field score int end
-end
-%define sizeof(Visited_P2) 16 %end
-
-var Visited_P2[]       ptr in @Visited_P2[] MAX_QUEUE_COUNT sizeof(Visited_P2) array_allocate :=
-var Visited_P2[].count int in @Visited_P2[].count 0 :=
-
-func visit_p2 ( robots[] ptr , score int )
-    var v Visited_P2 in
-    @v.robots[] robots[] :=
-    @v.score score :=
-    @v Visited_P2[].count sizeof(Visited_P2) Visited_P2[] push
-    @Visited_P2[].count inc
-end
-
-func already_visited_p2 ( robots[] ptr , robots[].count int , score int )
-    var r0 Robot in
-    var r1 Robot in
-
-    var v Visited_P2 in
-
-    var i int in
-    var j int in
-    @i 0 :=
-    while i Visited_P2[].count < do
-        @v i sizeof(Visited_P2) Visited_P2[] get
-        if v.score score != then
-            @i inc
-            continue
-        end
-        @j 0 :=
-
-        var all_match bool in @all_match true :=
-
-        while j robots[].count < do
-            @r0 j sizeof(Robot) robots[]   get
-            @r1 j sizeof(Robot) v.robots[] get
-            if r0.x r1.x != r0.y r1.y != or then
-                @all_match false :=
-            end
-            @j inc
-        done
-
-        if all_match then
-            true return
-        end
-
-        @i inc
-    done
-    false
-end
-
-struct Queue_Element_P2
-    field robots[] ptr end
-    field score int end
-    field steps int end
-end
-%define sizeof(Queue_Element_P2) 24 %end
-%define MAX_QUEUE_COUNT 10000 %end
-
-func sort_by_ascending_score ( queue[] ptr , queue[].cursor int , queue[].count int )
-    
-    # just put best front
-
-    var e0 Queue_Element_P2 in
-    var best_score int in @best_score 999999999 :=
-    var best_steps int in @best_steps 999999999 :=
-    var best_index int in @best_index 0 1 - :=
-
-    var i int in
-    @i queue[].cursor :=
-    while i queue[].count queue[].cursor + < do
-        @e0 i sizeof(Queue_Element_P2) queue[] get
-
-        if e0.score best_score < then
-
-            @best_score e0.score :=
-            @best_steps e0.steps :=
-            @best_index i :=
-
-        elif e0.score best_score = then
-
-            if e0.steps best_steps < then
-                @best_score e0.score :=
-                @best_steps e0.steps :=
-                @best_index i :=
-            end
-
-        end
-        @i inc
-    done
-    
-    var e1 Queue_Element_P2 in
-    @e1 queue[].cursor sizeof(Queue_Element_P2) queue[] get
-    @e0 best_index sizeof(Queue_Element_P2) queue[] get
-    @e0 queue[].cursor sizeof(Queue_Element_P2) queue[] push
-    @e1 best_index sizeof(Queue_Element_P2) queue[] push
-end
-
-func solve_map_part2 ( map0 ptr )
-    var map Map in
-    sizeof(Map) map0 @map memcopy
-
-    var steps int in
-    var score int in
-
-    var direction int in
-    var robot Robot in
-    var i int in
-
-    #--------------------------
-
-    # ( robots[], score )
-    var queue[] ptr in @queue[] MAX_QUEUE_COUNT sizeof(Queue_Element_P2) array_allocate :=
-    var queue[].count  int in @queue[].count  0 :=
-    var queue[].cursor int in @queue[].cursor 0 :=
-   
-    var e Queue_Element_P2 in
-        @e.robots[] map.robots[] map.robots[].count sizeof(Robot) array_clone :=
-        @e.score 0 :=
-        @e.steps 0 :=
-        
-        @e queue[].count sizeof(Queue_Element_P2) queue[] push
-        @queue[].count inc
-
-    var ne Queue_Element_P2 in
-
-    #--------------------------
-    
-    while queue[].count 0 > do
-
-        queue[] queue[].cursor queue[].count sort_by_ascending_score 
-   
-        # pop
-        @e queue[].cursor sizeof(Queue_Element_P2) queue[] get
-        @queue[].cursor inc
-        @queue[].count dec
-
-        #e.robots[] map.robots[].count print_robots
-
-        if e.robots[] map.robots[].count e.score already_visited_p2 then
-            continue
-        else
-            e.robots[] e.score visit_p2
-        end
-
-        if e.robots[] map.robots[].count all_robots_in_shelter then
-            "fuckin-finally!" println
-            e.steps putln
-            #1 exit
-            e.steps
-            break
-        end
-
-        @direction 1 :=
-        while direction 5 < do
-
-            var next_robots[] ptr in
-            @next_robots[] e.robots[] map.robots[].count sizeof(Robot) array_clone :=
-
-            var next_score int in @next_score 0 :=
-
-            var furthest_robot int in @furthest_robot 0 :=
-            
-            @i 0 :=
-            while i map.robots[].count < do
-
-                @robot i sizeof(Robot) e.robots[] get
-                
-                robot.x robot.y direction map.cols map.grid[] coordinates_if_go
-                    @robot.y =:
-                    @robot.x =:
-                
-                @robot i sizeof(Robot) next_robots[] push
-                
-                var s int in
-                #TODO: a map for each robot with all cell values = distance to shelter
-                @robot @map go_to_closest_shelter
-                    @s =:
-                    drop drop # we drop shelter coordinates (no more useful)
-
-                if s furthest_robot > then
-                    @furthest_robot s :=
-                end
-
-                @i inc
-            done
-
-            @ne.robots[] next_robots[] :=
-            @ne.score e.steps furthest_robot + :=
-            @ne.steps e.steps 1 + :=
-
-            #if ne.robots[] map.robots[].count ne.score already_visited_p2 not then
-
-                @ne queue[].count queue[].cursor + sizeof(Queue_Element_P2) queue[] push
-                @queue[].count inc
-
-            #end
-                
-
-            @direction inc
-
-        done
-
-    done
-
-    #"leaving brecouille" println
-
-    
-end
 
 func part2
-#    print_maps
+
+    compute_distances_from_shelters
+
     var score int in
     @score 1 :=
 
@@ -1149,22 +1318,17 @@ func part2
     var i int in
     @i 0 :=
     while i Maps[].count < do
+
         @map i sizeof(Map) Maps[] get
         @map solve_map_part2
             score * @score =:
         @i inc
+
     done
 
-    "Part2 : " print score putln
+    "Part 2: " print score put "\n" print
 end
 
-populate_roundabouts # may not be necessary...
-
 @part1_res part1 :=
-#@part2_res part2 :=
-#part2
-
 "Part 1: " print part1_res put "\n" print
-#"Part 2: " print part2_res put "\n" print
-#part1
-#"-=- the end -=-" println
+part2
