@@ -1,7 +1,7 @@
 Fourth year enjoying [Advent of Code](https://adventofcode.com/2026)! Puzzles solved with [`k7`](https://github.com/dougy147/k7), handcrafted programming language. 100% NI<sup>[1](#natural-idiocy)</sup> solutions.
 
 <p align="center">
-<img src="./aoc2026.gif" width="80%" />
+<img src="./aoc2026.gif" width="67%" />
 </p>
 
 Merry Xmas!
