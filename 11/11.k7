@@ -239,13 +239,10 @@ func parse_input ( input.len int , input.addr char ptr )
 
             %define print_word "<" print word.len word.addr print ">\n" print %end
 
-            #if word.len 0 = then 
-            #    break 
-            #end
-
             get_next_word # acc
             get_next_word # =
             get_next_word # ?
+
    
             # parse first operation
             if word.len word.addr "acc" str_cmp then
@@ -357,12 +354,6 @@ func parse_input ( input.len int , input.addr char ptr )
             @Instructions[].count inc
 
 
-            #if line.addr as_char '\n' = then
-            #    @line.addr inc
-            #    @line.len dec
-            #    break
-            #end
-
             @INPUT_COLS inc
         done
 
@@ -394,8 +385,8 @@ end
 
 # ----------------------------------------------------
 
-#"../inputs/11.txt"
-"../inputs/sample-11.txt"
+"../inputs/11.txt"
+#"../inputs/sample-11.txt"
 slurp_input_file
 
 var part1_res int in
@@ -450,8 +441,6 @@ func compute_acc_p1 ( acc_start_value int , instructions[] ptr , instruction[].c
 
         @instruction i sizeof(Instruction) instructions[] get
 
-        #@instruction 1 print_instructions
-
         # check condition first
         if instruction.condition.operator NONE != then
             if instruction.condition.op1.kind ACC  = then acc else instruction.condition.op1.value end
@@ -473,145 +462,10 @@ func compute_acc_p1 ( acc_start_value int , instructions[] ptr , instruction[].c
 end
 
 func part1
-    #Instructions[] Instructions[].count print_instructions
     2026 Instructions[] Instructions[].count compute_acc_p1
 end
 
 #-----------------------------------------------
-
-func compute_acc_p2 ( start int , stop int , instructions[] ptr , instruction[].count int )
-
-    # inclusive ranges
-
-    var instruction Instruction in
-
-    var prev_start int in
-    var prev_stop  int in
-
-    var s0.start int in
-    var s0.stop  int in
-    var s1.start int in
-    var s1.stop  int in
-
-    var swap int in
-
-    while instruction[].count 0 > do
-        
-        if start stop > then @swap start := @start stop := @stop swap := end
-
-        @instruction[].count dec
-
-        @instruction instruction[].count sizeof(Instruction) instructions[] get
-
-        # ================== compute previous interval from previous instruction =====
-            if instruction.op1.kind NUMBER = then
-                # [ op1 OP prev = current ]
-                if instruction.operator PLUS = 
-                    then 
-                        @prev_start start instruction.op1.value - := # prev = current - op1
-                        @prev_stop  stop  instruction.op1.value - := # prev = current - op1
-                    else 
-                        @prev_start instruction.op1.value start - := # prev = op1 - current
-                        @prev_stop  instruction.op1.value stop  - := # prev = op1 - current
-                end
-
-            else
-                # [ prev OP op2 = current ]
-                if instruction.operator PLUS = 
-                    then 
-                        @prev_start start instruction.op2.value - :=
-                        @prev_stop  stop  instruction.op2.value - :=
-                    else 
-                        @prev_start start instruction.op2.value + :=
-                        @prev_stop  stop  instruction.op2.value + :=
-                end
-            end
-    
-        if prev_start prev_stop > then @swap prev_start := @prev_start prev_stop := @prev_stop swap := end
-
-        # ============================================================================
-        #
-        #                 Display
-
-        #   "\n----- instruction " print Instructions[].count instruction[].count - put " -------" println
-        #   @instruction 1 print_instructions
-        #   " start       , stop       = [" print start       put "," print stop       put "[" println
-        #   " prev_start  , prev_stop  = [" print prev_start  put "," print prev_stop  put "[" println
-
-
-        # ============================================================================
-
-        # then check condition
-        if instruction.condition.operator NONE = then
-
-            # if no condition, current values becomes previous
-            @start prev_start :=
-            @stop  prev_stop  :=
-
-            start stop instructions[] instruction[].count compute_acc_p2
-            
-        else
-
-            # =============================== ?? do this every time?
-            #start stop instructions[] instruction[].count compute_acc_p2
-            # ===============================
-
-            var p int in @p instruction.condition.op2.value :=
-
-            if instruction.condition.operator GREATER_THAN = then
-
-                if p stop > then
-
-                elif p start < then
-                    @start prev_start :=
-                    @stop  prev_stop  :=
-
-                else
-                    # do nothing
-                    @s0.start start :=
-                    @s0.stop  p     :=
-                    s0.start s0.stop instructions[] instruction[].count compute_acc_p2
-                    
-                    # the other must apply transformation
-                    @s1.start prev_start p 1 + start - + :=
-                    @s1.stop  prev_stop :=
-                    s1.start s1.stop instructions[] instruction[].count compute_acc_p2
-                    
-                end
-
-            elif instruction.condition.operator LESS_THAN = then
-                
-                if p start < then
-
-                elif p stop > then
-                    @start prev_start :=
-                    @stop  prev_stop  :=
-                    
-                else
-                    # do nothing
-                    @s0.start p    :=
-                    @s0.stop  stop :=
-                    s0.start s0.stop instructions[] instruction[].count compute_acc_p2
-
-                    # the other must apply transformation
-                    @s1.start prev_start :=     # current matching p
-                    @s1.stop  p 1 - start - prev_start + :=
-                    s1.start s1.stop instructions[] instruction[].count compute_acc_p2
-                    
-                end
-
-            end # GREATER_THAN / LESS_THAN 
-            
-
-        end # NO_CONDITION / CONDITION
-
-    done
-
-    "[" print start put " " print stop put "[" println
-    #acc
-end
-
-###########################################
 
 struct Range
     field min int end
@@ -621,199 +475,395 @@ struct Range
 end
 %define sizeof(Range) 32 %end
 
-%define MAX_QUEUE_SIZE 10000 %end
-#%define -INF 0 9223372036854775807 - %end # -9223372036854775807
-#%define +INF 9223372036854775807 %end # 9223372036854775807
-#              108799041793420
-#              9223372036854775807
-%define -INF 0 999999999999999 - %end # -9223372036854775807
-%define +INF   999999999999999   %end # 9223372036854775807
+%define MAX_QUEUE_SIZE 100000 %end
 
-func ruban
+func print_ranges ( ranges[] ptr , ranges[].count int )
+    var i int in
+    @i 0 :=
+    var r Range in
+    while i ranges[].count < do
+        @r i sizeof(Range) ranges[] get
+        "[" print r.min put "," print r.max put "]" println
+        @i inc
+    done
+end
 
-    var swap int in @swap 0 :=
+func print_instruction ( i int )
+    var instruction Instruction in
+    @instruction i sizeof(Instruction) Instructions[] get
+    # acc = acc + 48 if acc < 460
+    "acc = " print
+    if instruction.op1.kind ACC = then "acc" print else instruction.op1.value put end
+    " " print
+    if instruction.operator   PLUS         = then "+" print
+    elif instruction.operator MINUS        = then "-" print
+    elif instruction.operator GREATER_THAN = then ">" print
+    elif instruction.operator LESS_THAN    = then "<" print
+    end
+    " " print
+    if instruction.op2.kind ACC = then "acc" print else instruction.op2.value put end
+    if instruction.condition.operator NONE != then
+        " if " print
+        if instruction.condition.op1.kind ACC = then "acc" print else instruction.condition.op1.value put end
+        " " print
+        if instruction.condition.operator   PLUS         = then "+" print
+        elif instruction.condition.operator MINUS        = then "-" print
+        elif instruction.condition.operator GREATER_THAN = then ">" print
+        elif instruction.condition.operator LESS_THAN    = then "<" print
+        end
+        " " print
+        if instruction.condition.op2.kind ACC = then "acc" print else instruction.condition.op2.value put end
+    end
+    "\n" print
+end
 
-    var queue[] ptr in @queue[] MAX_QUEUE_SIZE sizeof(Range) array_allocate :=
-    var queue[].count  int in @queue[].count  0 :=
+# ------------------------ priority queue tools  yes....
+# modified version of day 10
+func parent      ( index int ) index 1 - 2 / end
+func left_child  ( index int ) 2 index * 1 + end
+func right_child ( index int ) 2 index * 2 + end
+
+func insert ( elem0 Range ptr , queue[] ptr , queue[].count int ptr )
     
-    var pending[] ptr in @pending[] MAX_QUEUE_SIZE sizeof(Range) array_allocate :=
-    var pending[].count  int in @pending[].count  0 :=
+    var elem Range in
+    sizeof(Range) elem0 @elem memcopy
 
-    var initial Range in # infinite range
-    @initial.min -INF :=
-    @initial.max +INF :=
+    # NOTE: pass queue[].coiunt as a pointer (e.g. @queue[].count)
+    var new_count int in
+    @new_count 0 sizeof(int) queue[].count get
 
-    @initial 0 sizeof(Range) queue[] push
-    @queue[].count inc
+    @elem new_count sizeof(Range) queue[] push 
+
+    @new_count inc
+    @new_count 0 sizeof(int) queue[].count push
+
+    new_count 1 - queue[] heapify_up
+end
+
+func heapify_up ( index int , queue[] ptr )
+    var e0 Range in
+    var e1 Range in
+
+    while index 0 != do
+        @e0 index        sizeof(Range) queue[] get
+        @e1 index parent sizeof(Range) queue[] get
+
+        if e1.min e0.min < then
+            break
+        elif e1.min e0.min = then
+            if 
+                e1.max e0.max >
+            then
+                break
+            end
+        end
+
+        # else swap'em in the queue ....
+        @e0 index parent sizeof(Range) queue[] push
+        @e1 index        sizeof(Range) queue[] push
+
+        # .. and update index
+        @index index parent :=
+    done
+end
+
+func extract_max ( queue[] ptr , queue[].count int ptr )
+    # decrement count if ok
+    var count int in 
+    @count 0 sizeof(int) queue[].count get
+    if count 0 = then return end
+    @count dec
+    @count 0 sizeof(int) queue[].count push
+  
+    # swap first with last
+    sizeof(Range) count * queue[] + 0 sizeof(Range) queue[] push
+    0 queue[] count heapify_down 
+
+end
+
+func heapify_down ( index int , queue[] ptr , queue[].count int )
+    var largest_index int in
+    @largest_index index :=
+
+    var current Range in
+    var largest Range in
+    var left    Range in
+    var right   Range in
+    var swap    Range in
+
+    while true do
+        @current largest_index sizeof(Range) queue[] get
+        @largest largest_index sizeof(Range) queue[] get
+
+        if index left_child queue[].count < then
+            @left  index left_child sizeof(Range) queue[] get
+            if left.min largest.min < then
+                @largest_index index left_child :=
+                @largest largest_index sizeof(Range) queue[] get
+            elif left.min largest.min = then
+
+                if
+                    left.max largest.max <
+                then
+                    @largest_index index left_child :=
+                    @largest largest_index sizeof(Range) queue[] get
+                end
+                
+            end
+        end
+        
+        if index right_child queue[].count < then
+            @right index right_child sizeof(Range) queue[] get
+            if right.min largest.min < then
+                @largest_index index right_child :=
+                @largest largest_index sizeof(Range) queue[] get
+            elif right.min largest.min = then
+
+                if
+                    right.max largest.max <
+                then
+                    @largest_index index right_child :=
+                    @largest largest_index sizeof(Range) queue[] get
+                end
+            end
+        end
+
+        if largest_index index != then
+            # swap index largest
+            @swap    largest_index sizeof(Range) queue[] get
+            @swap    index   sizeof(Range) queue[] push
+            @current largest_index sizeof(Range) queue[] push
+            
+            @index largest_index :=
+        else
+            break
+        end
+        
+    done
+end
+
+# max non-leaf item =  n//2 - 1
+func max_non_leaf ( n int ) n 2 / 1 - end # returns index
+
+func heapify ( array[] ptr , array[].count int )
+    # given a non heapifyied array transform it
+    # grab max non leaf node and preform heapify down up to the root to each of these nodes
+    
+    var i int in
+    @i array[].count max_non_leaf :=
+
+    while i 0 >= do
+        i array[] array[].count heapify_down
+        @i dec 
+    done
+
+end
+
+func print_queue ( queue[] ptr , nb_elems int )
+    var i int in @i 0 :=
+    var elem Range in
+    while i nb_elems < do
+        @elem i sizeof(Range) queue[] get
+        elem.score put " " print
+        @i inc
+    done
+    "\n-------------" println
+end
+
+func merge_ranges ( naccs[] ptr , naccs[].count int )
+    
+    var accs[]       ptr in @accs[] MAX_QUEUE_SIZE sizeof(Range) array_allocate :=
+    var accs[].count int in @accs[].count  0 :=
+
+    var range Range in
+    var r1 Range in
+
+    var i int in
+    var j int in
+
+    var current.min int in @current.min 0 1 - :=
+    var current.max int in @current.max 0 1 - :=
+
+    var current.min.declared bool in @current.min.declared false :=
+    var current.max.declared bool in @current.max.declared false :=
+
+    @i 0 :=
+    while naccs[].count 0 > do
+
+        @range 0 sizeof(Range) naccs[] get
+        naccs[] @naccs[].count extract_max # remove the popped best candidate from PQ
+
+        if current.min.declared not current.max.declared not and then
+            @current.min range.min :=
+            @current.max range.max :=
+            @current.min.declared true :=
+            @current.max.declared true :=
+        else
+            if 
+                current.min range.min <
+                current.max range.max < and
+                current.max range.min < not and
+                current.max 1 + range.min = or
+            then
+                @current.max range.max :=
+
+            elif 
+                current.max range.min <
+            then
+                @r1.min current.min :=
+                @r1.max current.max :=
+
+                @r1 accs[] @accs[].count insert
+
+                @current.min range.min :=
+                @current.max range.max :=
+            end
+
+
+        end
+        @i inc
+    done
+
+    @r1.min current.min :=
+    @r1.max current.max :=
+
+    @r1 accs[] @accs[].count insert
+
+    accs[]
+    accs[].count
+end
+
+###########################################
+
+func part2
+
+    var accs[]       ptr in @accs[] MAX_QUEUE_SIZE sizeof(Range) array_allocate :=
+    var accs[].count int in @accs[].count  0 :=
+    
+    var naccs[]       ptr in @naccs[] MAX_QUEUE_SIZE sizeof(Range) array_allocate :=
+    var naccs[].count int in @naccs[].count  0 :=
+    
+    var initial Range in
+    @initial.min 2026 :=
+    @initial.max 2026 :=
+
+    @initial 0 sizeof(Range) accs[] push
+    @accs[].count inc
 
     var range Range in
     var instruction Instruction in
     var i int in
     var j int in
 
-    
-    @i 0 :=
-    while i Instructions[].count < do
-        "instruction : " print i putln
+    var next  Range in
+    var other Range in
+
+    var p int in 
+
+    @i Instructions[].count :=
+    while i 0 > do
+        @i dec
 
         # grab instruction
         @instruction i sizeof(Instruction) Instructions[] get
+        #i print_instruction
+
+        @naccs[].count 0 :=
 
         @j 0 :=
-        while j queue[].count < do
+        while j accs[].count < do
+            @range j sizeof(Range) accs[] get
 
-            # grab ranges in the queue, confront to instruction
-            # split and all... keep keepable in pending[]
-            @range j sizeof(Range) queue[] get
+            # pre-process
+            if instruction.operator PLUS = then # ACC is first operand
+                @next.min range.min instruction.op2.value - :=
+                @next.max range.max instruction.op2.value - :=
+            else
+                @next.min instruction.op1.value range.max - := # reverse
+                @next.max instruction.op1.value range.min - := # reverse
+            end
 
-            "got range: [" print if range.min -INF = then "-INF" print else range.min put end "," print if range.max +INF = then "+INF" print else range.max put end "]" println
-
-            # just in case...
-            var min.was_infinity bool in @min.was_infinity if range.min -INF = then true else false end :=
-            var max.was_infinity bool in @max.was_infinity if range.max +INF = then true else false end :=
-
-            var next_min int in
-            var next_max int in
-
-            # precompute
-                if instruction.op1.kind ACC  = then range.min else instruction.op1.value end
-                if instruction.op2.kind ACC  = then range.min else instruction.op2.value end
-                if instruction.operator PLUS = then + else - end
-                    @next_min =:
-                
-                if instruction.op1.kind ACC  = then range.max else instruction.op1.value end
-                if instruction.op2.kind ACC  = then range.max else instruction.op2.value end
-                if instruction.operator PLUS = then + else - end
-                    @next_max =:
-
-                if min.was_infinity instruction.operator MINUS = and then @next_min -INF := end
-                if max.was_infinity instruction.operator PLUS  = and then @next_max +INF := end
-            
-            if range.min range.max > then @swap range.min := @range.min range.max := @range.max swap := end
-            if next_min  next_max  > then @swap next_min  := @next_min  next_max  := @next_max  swap := end
-
-            # condition or not
             if instruction.condition.operator NONE = then
-
-                # update all range, and push it
-                @range.min next_min :=
-                @range.max next_max :=
-                @range pending[].count sizeof(Range) pending[] push
-                @pending[].count inc
+                @next naccs[] @naccs[].count insert
 
             else
 
-                var p int in @p instruction.condition.op2.value :=
-                var nrange Range in # next
-
+                @p instruction.condition.op2.value :=
+                
                 if instruction.condition.operator GREATER_THAN = then
+                    if next.min p > then
+                        @next naccs[] @naccs[].count insert
 
-                    if p range.max > then
+                    elif next.min p <= next.max p > and then
+                        @other.min p 1 + :=
+                        @other.max next.max :=
 
-                        # not modifying, push as is
-                        @range pending[].count sizeof(Range) pending[] push
-                        @pending[].count inc
+                        @other naccs[] @naccs[].count insert
 
-                    elif p range.min < then
+                    end
 
-                        # push fully modified
-                        @range.min next_min :=
-                        @range.max next_max :=
-                        @range pending[].count sizeof(Range) pending[] push
-                        @pending[].count inc
+                    if range.max p <= then
+                        @range naccs[] @naccs[].count insert
 
-                    else
-                        # split
-
-                        # do nothing on this part
-                        @nrange.min range.min :=
-                        @nrange.max p     :=
-                        @nrange pending[].count sizeof(Range) pending[] push
-                        @pending[].count inc
+                    elif range.max p > range.min p <= and then
+                        @other.min range.min :=
+                        @other.max p :=
                         
-                        # the other must apply transformation
-                        @nrange.min next_min p 1 + range.min - + :=
-                        @nrange.max next_max :=
-                        @nrange pending[].count sizeof(Range) pending[] push
-                        @pending[].count inc
+                        @other naccs[] @naccs[].count insert
                         
                     end
 
                 elif instruction.condition.operator LESS_THAN = then
-                    
-                    if p range.min < then
 
-                        # not modifying, push as is
-                        @range pending[].count sizeof(Range) pending[] push
-                        @pending[].count inc
+                    if next.max p < then
+                        @next naccs[] @naccs[].count insert
 
-
-                    elif p range.max > then
-
-                        # push fully modified
-                        @range.min next_min :=
-                        @range.max next_max :=
-                        @range pending[].count sizeof(Range) pending[] push
-                        @pending[].count inc
+                    elif next.max p >= next.min p < and then
+                        @other.min next.min :=
+                        @other.max p 1 - :=
                         
-                    else
-
-                        # do nothing
-                        @nrange.min p    :=
-                        @nrange.max range.max :=
-                        @nrange pending[].count sizeof(Range) pending[] push
-                        @pending[].count inc
-
-                        # the other must apply transformation
-                        @nrange.min next_min :=     # current matching p
-                        @nrange.max p 1 - range.min - next_min + :=
-                        @nrange pending[].count sizeof(Range) pending[] push
-                        @pending[].count inc
-                        
+                        @other naccs[] @naccs[].count insert
                     end
 
-                end # GREATER_THAN / LESS_THAN 
-                
+                    if range.min p >= then
+                        @range naccs[] @naccs[].count insert
+                    
+                    elif range.min p < range.max p >= and then
+                        @other.min p :=
+                        @other.max range.max :=
 
-            end # NO_CONDITION / CONDITION
+                        @other naccs[] @naccs[].count insert
+                    end
 
+                end
+
+            end
 
             @j inc
         done
 
-        # before going to next instruction: merge ranges that can be...
-        # TODO !!
+        naccs[] naccs[].count merge_ranges
+            @accs[].count =:
+            @accs[]       =:
+        
+    done
+    
+    var score int in
+    @score 0 :=
 
-        "-----------" println
-
-        # copy pending_queue[] to queue[]
-        sizeof(Range) pending[].count * pending[] queue[] memcopy
-        @queue[].count pending[].count :=
-        @pending[].count 0 :=
-
-
+    @i 0 :=
+    while i accs[].count < do
+        @range i sizeof(Range) accs[] get
+        @score score range.max range.min - 1 + + :=
         @i inc
     done
-        
+
+    score
 end
 
-###########################################
-
-
-func part2
-    #2026 2026 Instructions[] Instructions[].count compute_acc_p2
-    #2026 2026 Instructions[] Instructions[].count compute_acc_p2
-    ruban
-    0
-end
-
-#part1
-#part2
 
 @part1_res part1 :=
-#@part2_res part2 :=
+@part2_res part2 :=
 
 "Part 1: " print part1_res put "\n" print
-#"Part 2: " print part2_res put "\n" print
-
-#"------- end --------" println
+"Part 2: " print part2_res put "\n" print
